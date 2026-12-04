@@ -5,6 +5,7 @@ import json
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,9 +39,12 @@ class _Use:
 
     label: str
     chain: tuple[str, ...]
+    required: bool = True  # an escalate chain is not: when it fails, the agent's own runs
 
 
-def check_providers(paths: StorePaths) -> list[ProviderCheck]:
+def check_providers(
+    paths: StorePaths, found: Mapping[str, ProviderStatus] | None = None
+) -> list[ProviderCheck]:
     """Providers that enabled agents or the compactor need and cannot use as things stand.
 
     Scopes whose SETTINGS.md does not validate are skipped; `kengash settings check`
@@ -55,9 +59,9 @@ def check_providers(paths: StorePaths) -> list[ProviderCheck]:
     if not scopes:
         return []
     uses = [use for scope in scopes for use in _uses(scope)]
-    statuses = {
-        name: _detect(paths, name) for name in PROVIDERS if any(name in use.chain for use in uses)
-    }
+    names = [name for name in PROVIDERS if any(name in use.chain for use in uses)]
+    known = found if found is not None else {}
+    statuses = {name: known[name] if name in known else _detect(paths, name) for name in names}
     checks: list[ProviderCheck] = []
     for name, status in statuses.items():
         users = list(dict.fromkeys(use.label for use in uses if name in use.chain))
@@ -79,7 +83,9 @@ def check_providers(paths: StorePaths) -> list[ProviderCheck]:
         stuck = [
             use
             for use in uses
-            if use.chain[0] == name and not any(statuses[p].usable for p in use.chain)
+            if use.required
+            and use.chain[0] == name
+            and not any(statuses[p].usable for p in use.chain)
         ]
         checks.append(ProviderCheck(name, users, bool(stuck), message))
     return checks
@@ -165,6 +171,15 @@ def _uses(scope: Settings) -> list[_Use]:
         )
         for role, agent in scope.agents.items()
         if agent.on and split_cli(agent.cli)[0] != "shell"
+    ]
+    uses += [
+        _Use(
+            f"{role} (escalate)",
+            tuple(dict.fromkeys(split_cli(c)[0] for c in agent.escalate)),
+            False,
+        )
+        for role, agent in scope.agents.items()
+        if agent.on and agent.escalate
     ]
     uses.append(_Use("compactor", (split_cli(scope.memory.compactor)[0],)))
     return uses

@@ -290,14 +290,15 @@ def doctor(
         done = "marked failed" if record.job == "ticket" else "dropped"
         hint = done if fix else "run: kengash doctor --fix"
         problems.append(Problem(f"worker of {record.id} died; {hint}", record.project, fix))
+    detected = providers.statuses(paths)  # once: provider and model checks share it
     problems += [
         Problem(check.message, warning=not check.blocking)
-        for check in providers.check_providers(paths)
+        for check in providers.check_providers(paths, detected)
     ]
     clash = providers.cli_clash()
     if clash is not None:
         problems.append(Problem(clash, warning=True))
-    checked = hygiene.checks(paths, fix=fix, statuses=providers.statuses(paths))  # names its scope
+    checked = hygiene.checks(paths, fix=fix, statuses=detected)  # names its scope
     problems += [Problem(n.message, None, n.fixed, n.warning) for n in checked if not n.info]
     notes = [Problem(n.message, None, n.fixed, False) for n in checked if n.info]
     return DoctorReport(len(registry.projects), problems, notes)

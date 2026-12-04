@@ -2,9 +2,12 @@
 
 from pathlib import Path
 
+import pytest
 from conftest import FakeClis, write_settings
 
 from kengash_ai import settings
+from kengash_ai.model import ProviderStatus
+from kengash_ai.ops import projects, providers
 from kengash_ai.ops.providers import check_providers, trust_notice
 from kengash_ai.store import StorePaths
 
@@ -85,3 +88,28 @@ def test_trust_notice_shows_once_per_change(registered_repo: Path, store_paths: 
     assert trust_notice(store_paths, "payments-api", registered_repo) is None
     (registered_repo / ".mcp.json").write_text('{"mcpServers": {"x": {}}}')
     assert trust_notice(store_paths, "payments-api", registered_repo) is not None
+
+
+def test_an_escalate_only_provider_warns(
+    registered_repo: Path, store_paths: StorePaths, fake_clis: FakeClis
+) -> None:
+    fake_clis.hide("agy")
+    write_settings(store_paths, "agents.implementer.escalate: [antigravity/gemini-4-hydrogen]\n")
+    [check] = check_providers(store_paths)
+    assert not check.blocking  # an unusable escalate CLI falls back to the agent's own chain
+    assert check.message.startswith("antigravity: not installed; used by implementer (escalate); ")
+
+
+def test_doctor_detects_each_provider_once(
+    registered_repo: Path, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[str] = []
+    real = providers._detect
+
+    def counted(paths: StorePaths, name: str) -> ProviderStatus:
+        seen.append(name)
+        return real(paths, name)
+
+    monkeypatch.setattr(providers, "_detect", counted)
+    projects.doctor(paths=store_paths)
+    assert sorted(seen) == sorted(set(seen)) and seen

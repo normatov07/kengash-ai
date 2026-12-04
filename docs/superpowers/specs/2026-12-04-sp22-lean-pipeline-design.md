@@ -59,7 +59,7 @@ Kengash already wins on deterministic state (the CLI and the store), worktrees, 
 
 ### 3.2 Catch dead models before they crash a ticket
 
-- `kengash doctor` checks every model a switched-on agent names in `cli`, `fallback`, `escalate` and `by_importance`. Claude takes its aliases (`opusplan` and `default` too) or a full `claude-…` id, each with an optional `[1m]` suffix. A CLI with a live list (`agy models`) must list the model. An empty live list (not signed in) proves nothing and is not reported.
+- `kengash doctor` checks every model a switched-on agent names in `cli`, `fallback`, `escalate` and `by_importance`. Claude takes its aliases (`opusplan` and `default` too) or a full `claude-…` id, each with an optional `[1m]` suffix. A CLI with a live list (`agy models`) must list the model. An empty live list (not signed in) proves nothing and is not reported. A provider that only an `escalate` list names is a warning when it cannot run, never a block: the agent's own chain runs instead. Doctor detects each provider once for both checks.
 - At run time, an "unknown model" reply is the error kind `model`. The fallback chain moves past it, like `rate_limit`, instead of failing the ticket.
 
 ### 3.3 Workers run routine commands without asking: Claude auto mode
