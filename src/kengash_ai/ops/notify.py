@@ -19,6 +19,7 @@ BODY_MAX = 200
 GATES = {
     "ticket.needs_approval": ("needs approval", "kengash approve {id}"),
     "ticket.stalled": ("is stalled", "kengash approve {id}"),
+    "ticket.parked": ("is parked", "kengash approve {id} --loops 2"),
     "ticket.failed": ("failed", "kengash run {id}"),
     "ticket.awaiting_merge": ("is ready to merge", "kengash merge {id}"),
 }

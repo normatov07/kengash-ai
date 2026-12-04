@@ -311,7 +311,7 @@ class WorkflowsView:
     effective: dict[str, list[str]] = field(default_factory=dict)
     warnings: dict[str, str] = field(default_factory=dict)
     loop_max: dict[str, int] = field(default_factory=dict)
-    loop_ask_at_cap: bool = True
+    loop_at_cap: str = "escalate"  # escalate | ask | park (SP22)
     agents: dict[str, str] = field(default_factory=dict)
     skills: dict[str, str] = field(default_factory=dict)
     off: list[str] = field(default_factory=list)  # roles switched off: their steps are skipped
@@ -829,7 +829,7 @@ def workflows_view(paths: StorePaths | None = None, *, project: str | None) -> W
         if off:
             found.warnings[name] = f"{off} is blocking but switched off; tickets will stop there"
     found.loop_max = resolved.loop_max.model_dump()
-    found.loop_ask_at_cap = resolved.loop_ask_at_cap
+    found.loop_at_cap = resolved.loop_at_cap
     found.agents = {role: agent.cli for role, agent in resolved.agents.items()}
     found.skills = {role: agent.skill for role, agent in resolved.agents.items()}
     found.off = [role for role, agent in resolved.agents.items() if not agent.on]

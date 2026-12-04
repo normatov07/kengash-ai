@@ -88,7 +88,10 @@ def pid_alive(pid: int) -> bool:
 
 def progress_for(resolved: Settings, ticket: Ticket, state: TicketState) -> workflow.Progress:
     return replace(
-        progress_of(resolved, ticket), streaks=state.streaks, plan_rounds=state.plan_rounds
+        progress_of(resolved, ticket),
+        streaks=state.streaks,
+        plan_rounds=state.plan_rounds,
+        escalated=state.escalated,
     )
 
 
@@ -104,6 +107,7 @@ def apply_progress(
         ticket.tokens_max = progress.tokens_max
     state.streaks = {step: dict(counts) for step, counts in progress.streaks.items()}
     state.plan_rounds = progress.plan_rounds
+    state.escalated = progress.escalated
 
 
 def progress_of(resolved: Settings, ticket: Ticket) -> workflow.Progress:

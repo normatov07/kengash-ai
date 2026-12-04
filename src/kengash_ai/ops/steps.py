@@ -67,6 +67,7 @@ PATH_POLL_S = 5  # a job waiting for another ticket's paths looks again this oft
 WAITING_PATHS = "in_process/waiting_paths"
 MERGING = merging.MERGING
 MERGING_EVENT = merging.MERGING_EVENT
+PARKED_EVENT = "ticket.parked"  # parked at a cap: a gate, unlike `kengash park` (SP22)
 QUOTA_WAIT_S = 900
 PROMPT_MARGIN = 2048  # room the CLI's own additions to the prompt may take
 CRASH_WAIT_S = 20  # a passing CLI fault gets this long before its one retry (SP17)
@@ -89,6 +90,7 @@ class _Job:
     base: str
     detect: Callable[[str], ProviderStatus]
     merge_pending: bool = False  # every step passed under merge.mode: auto
+    parked: bool = False  # the last step parked the ticket at its cap (SP22)
     split: bool = False  # the last step added tickets that may start now (SP17 spec §3.6)
     on_new_tickets: Callable[[], object] | None = None
 
@@ -1059,6 +1061,9 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
         if isinstance(decision, workflow.Run):
             if ticket.loop > ran.loop:
                 events.append(_recirculated(job, ticket, step, decision.step))
+            if decision.fresh:  # one retry in a new session, not the one that went nowhere
+                ticket.sessions.pop(resolved.role_of(decision.step) or "", None)
+                events.append(_escalated(job, ticket, step, decision.step))
             ticket.status = lifecycle.step_status(resolved, decision.step)
             hitl = ticket.gate is Gate.hitl
             if not workflow.edit_phase(
@@ -1071,10 +1076,13 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
             if isinstance(decision, workflow.Halt):
                 status, reason = decision.status, decision.reason
                 state.approval = decision.approval
+                if status == workflow.PARKED:  # a gate the user is told about (SP22)
+                    job.parked = True
             else:
                 status, reason = workflow.AWAITING_MERGE, MERGING
                 job.merge_pending = True
             kind = MERGING_EVENT if job.merge_pending else None  # not a gate: kengash merges
+            kind = PARKED_EVENT if job.parked else kind
             events.append(_set_status(paths, job.slug, doc, status, reason, kind=kind))
             end = JobEnd(status, reason)
         runtime.save_ticket_state(paths, job.ticket_id, state)
@@ -1202,6 +1210,21 @@ def _step_end(
         "fingerprints": list(fingerprints),
     }
     return Event.model_validate(data)
+
+
+def _escalated(job: _Job, ticket: Ticket, failed: str, target: str) -> Event:
+    """The one fresh retry a ticket gets at a cap or stall (SP22 spec §3.5)."""
+    return Event.model_validate(
+        {
+            "type": "ticket.escalated",
+            "project": job.slug,
+            "ticket": job.ticket_id,
+            "from": failed,
+            "step": target,
+            "loop": ticket.loop,
+            "loop_max": ticket.loop_max,
+        }
+    )
 
 
 def _recirculated(job: _Job, ticket: Ticket, failed: str, target: str) -> Event:

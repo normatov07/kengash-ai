@@ -2,9 +2,13 @@
 
 ## Auto mode
 
-When `kengash loop status` prints `loop_start: auto`, the one thing you ask is whether to raise a loop limit (`needs_approval` with a `loop cap` detail). Put every such ticket in one question, recommend a number, and on yes run `kengash approve <id> --loops N`. Other tickets keep running while the user decides, so never hold them back for it.
+When `kengash loop status` prints `loop_start: auto`, ask the user nothing while the loop runs. kengash grants tokens, retries failed tickets and merges, and gives a ticket at its loop limit or stall one retry in a fresh session; the next time, it parks the ticket and frees its paths for the others. Do not act on `failed`, `stalled` or `awaiting_merge`. A ticket with `gate: hitl` is still the user's to approve.
 
-Ask nothing else. kengash grants tokens, retries failed tickets and retries merges itself. Do not act on `failed`, `stalled` or `awaiting_merge`. A `blocked:` ticket waits for something only the user can supply: leave it, and list it in your final report with what it needs. A ticket with `gate: hitl` is still the user's to approve.
+If a `needs_approval` event has a `loop cap` detail, the user set `loop_at_cap: ask`: put every such ticket in one question, recommend a number, and on yes run `kengash approve <id> --loops N`.
+
+When the loop ends, your final report lists:
+- each ticket parked at its limit, from `kengash ticket list --folder in_queue` (status `in_queue/parked`), with `kengash approve <id> --loops 2` to restart it;
+- each `blocked:` ticket, with what it needs.
 
 ## Otherwise
 

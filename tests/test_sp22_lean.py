@@ -7,17 +7,21 @@ from typing import Any
 
 import pytest
 from conftest import Engine, FakeClis, write_settings
-from test_ops_steps import QUOTA_RESET
+from test_ops_steps import QUOTA_RESET, REVIEW_FAIL
+from test_workflow import fail as wf_fail
+from test_workflow import progress as wf_progress
+from test_workflow import settings as wf_settings
 from typer.testing import CliRunner
 
-from kengash_ai import journal, settings
+from kengash_ai import journal, settings, workflow
 from kengash_ai.adapters import base
 from kengash_ai.adapters.claude import Claude
 from kengash_ai.cli import _command_tree, app
-from kengash_ai.model import Event, ProviderStatus, StepRequest
+from kengash_ai.model import Event, ProviderStatus, Settings, StepRequest
 from kengash_ai.model.settings import SkillCaps
-from kengash_ai.ops import hygiene, prompts, skills, stats, steps
-from kengash_ai.store import StorePaths, documents
+from kengash_ai.ops import controls, hygiene, notify, prompts, queue, skills, stats, steps
+from kengash_ai.store import StorePaths, documents, runtime
+from kengash_ai.workflow import NEEDS_APPROVAL, PARKED, STALLED, Halt, Progress, Run
 
 # --- §3.1 lead time and the quota counter ---
 
@@ -344,3 +348,143 @@ def test_doctor_fix_updates_only_the_old_skill_caps(
     hygiene.fix_old_defaults(store_paths, None)
     own = settings.scope_layer(store_paths, None)
     assert own["skill"]["max_lines"] == 150 and own["skill"]["max_words"] == 600
+
+
+# --- §3.5 escalate once, then park ---
+
+
+def at_cap(**fields: Any) -> Progress:
+    return wf_progress(**({"loop": 4} | fields))
+
+
+def test_the_cap_escalates_once_in_a_fresh_session() -> None:
+    routed = workflow.after(wf_settings(loop_at_cap="escalate"), at_cap(), wf_fail("f1"))
+    assert routed.decision == Run("implement", 5, fresh=True)
+    now = routed.progress
+    assert (now.escalated, now.loop_max, now.step) == (True, 4 + Settings().loop_grant, "implement")
+    assert now.streaks["review_code"] == {}
+
+
+def test_the_second_cap_parks() -> None:
+    routed = workflow.after(
+        wf_settings(loop_at_cap="escalate"), at_cap(escalated=True), wf_fail("f1")
+    )
+    reason = "parked after escalation: loop cap: 4 of 4"
+    assert routed.decision == Halt(PARKED, reason, "loop_cap")
+    assert routed.progress.step == "implement"  # an approval goes on from the fix
+
+
+def test_a_stall_escalates() -> None:
+    seen = wf_progress(streaks={"review_code": {"a1": 1}})
+    routed = workflow.after(wf_settings(loop_at_cap="escalate"), seen, wf_fail("a1"))
+    assert routed.decision == Run("implement", 2, fresh=True)
+    assert routed.progress.streaks["review_code"] == {} and routed.progress.escalated
+
+
+def test_plan_review_out_of_rounds_escalates() -> None:
+    rounds = wf_progress("review_plan", plan_rounds=1)
+    routed = workflow.after(
+        wf_settings(loop_at_cap="escalate", plan={"review_max": 2}), rounds, wf_fail("p1")
+    )
+    assert routed.decision == Run("plan", 2, fresh=True)
+    assert routed.progress.plan_rounds == 0
+
+
+def test_ask_is_unchanged() -> None:
+    ask = wf_settings(loop_at_cap="ask")
+    capped = workflow.after(ask, at_cap(), wf_fail("f1"))
+    assert capped.decision == Halt(NEEDS_APPROVAL, "loop cap: 4 of 4", "loop_cap")
+    seen = wf_progress(streaks={"review_code": {"a1": 1}})
+    stalled = workflow.after(ask, seen, wf_fail("a1"))
+    assert stalled.decision == Halt(STALLED, "same finding failed 2 loops in a row: a1")
+    auto = workflow.after(wf_settings(loop_at_cap="ask", loop_start="auto"), seen, wf_fail("a1"))
+    reason = "loop cap: same finding failed 2 loops in a row: a1"
+    assert auto.decision == Halt(NEEDS_APPROVAL, reason, "loop_cap")
+
+
+def test_park_parks_at_once() -> None:
+    park = wf_settings(loop_at_cap="park")
+    capped = workflow.after(park, at_cap(), wf_fail("f1"))
+    assert capped.decision == Halt(PARKED, "loop cap: 4 of 4", "loop_cap")
+    seen = wf_progress(streaks={"review_code": {"a1": 1}})
+    stalled = workflow.after(park, seen, wf_fail("a1"))
+    assert stalled.decision == Halt(PARKED, "same finding failed 2 loops in a row: a1", "loop_cap")
+
+
+@pytest.mark.parametrize(("legacy", "mode"), [(False, "park"), (True, "escalate")])
+def test_legacy_loop_ask_at_cap(legacy: bool, mode: str) -> None:
+    assert Settings().loop_at_cap == "escalate"
+    assert Settings.model_validate({"loop_ask_at_cap": legacy}).loop_at_cap == mode
+    both = {"loop_ask_at_cap": legacy, "loop_at_cap": "ask"}
+    assert Settings.model_validate(both).loop_at_cap == "ask"
+
+
+def test_an_escalated_step_starts_a_fresh_session(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths
+) -> None:
+    doc = engine.ticket()
+    doc.meta.loop_max = 1
+    documents.save_ticket(store_paths.project("payments-api"), doc)
+    fake_clis.queue("claude", fixture="claude/work_resume.json")
+    fake_clis.queue("codex", fixture="codex/work_resume.jsonl", edits={"retry.py": "retries = 3\n"})
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))
+    fake_clis.queue("codex", fixture="codex/work_resume.jsonl", edits={"retry.py": "retries = 4\n"})
+    steps.run_job("7b55e0c1", steps=4)
+    again = fake_clis.calls("codex")[1]["argv"]
+    assert "resume" not in again
+    escalated = [e for e in journal.read(store_paths) if e.type == "ticket.escalated"]
+    assert [(e.model_extra or {}).get("step") for e in escalated] == ["implement"]
+    meta = engine.ticket().meta
+    assert (meta.loop, meta.loop_max) == (2, 1 + Settings().loop_grant)
+
+
+def test_a_ticket_parked_at_the_cap_frees_independent_work(
+    store_paths: StorePaths, registered_repo: Path, make_ticket: Any
+) -> None:
+    project = store_paths.project("payments-api")
+    parked = make_ticket(status="in_queue/parked", step="implement", touches=["a/x.py"])
+    behind = make_ticket(
+        "a0000001", status="in_queue/blocked", depends_on=["7b55e0c1"], touches=["b/y.py"]
+    )
+    free = make_ticket("a0000002", touches=["a/x.py"])
+    for doc in (parked, behind, free):
+        documents.save_ticket(project, doc)
+    found = queue.compute(store_paths, "payments-api")
+    assert [item.id for item in found.runnable] == ["a0000002"]
+
+
+def test_approve_restarts_a_ticket_parked_at_the_cap(
+    engine: Engine, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[str] = []
+    monkeypatch.setattr(
+        controls, "_start_worker", lambda paths, slug, ticket, steps: started.append(ticket.id)
+    )
+    doc = engine.ticket()
+    doc.meta.status, doc.meta.step, doc.meta.loop, doc.meta.loop_max = (
+        "in_queue/parked",
+        "implement",
+        6,
+        6,
+    )
+    documents.save_ticket(store_paths.project("payments-api"), doc)
+    state = engine.state()
+    state.approval = "loop_cap"
+    runtime.save_ticket_state(store_paths, "7b55e0c1", state)
+    controls.approve_ticket("7b55e0c1", loops=2, tokens=None, project=None, by="user")
+    meta = engine.ticket().meta
+    assert meta.loop_max == 8 and meta.status != "in_queue/parked" and started == ["7b55e0c1"]
+
+
+def test_a_park_at_the_cap_notifies() -> None:
+    event = Event.model_validate(
+        {
+            "type": "ticket.parked",
+            "project": "app",
+            "ticket": "7b55e0c1",
+            "ts": "2026-12-04T10:00:00Z",
+            "reason": "parked after escalation: loop cap: 6 of 6",
+        }
+    )
+    argv = notify.argv(event, platform="linux", which=lambda name: f"/usr/bin/{name}")
+    assert argv is not None and "kengash approve 7b55e0c1 --loops 2" in argv[-1]

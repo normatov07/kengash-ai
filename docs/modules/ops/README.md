@@ -134,3 +134,4 @@ Use cases shared by the CLI and the UI. Each function takes plain arguments, wor
 - 2026-12-04: `hygiene.model_notes` (doctor warns about models a CLI does not take, from `providers.statuses`); `steps` falls back past a `model` error (SP22).
 - 2026-12-04: `steps` passes the provider's `permission`; `hygiene.auto_mode_note` warns when Claude Code is older than 2.1.283 (SP22).
 - 2026-12-04: `prompts.HANDOFF_LINES` is 40; `prompts.PLAN_FIRST` joins an implement prompt whose Handoff is empty; `hygiene.old_defaults` and `fix_old_defaults` move the old skill caps and drop `plan`/`review_plan` from seeded `simple` and `standard` workflows (SP22).
+- 2026-12-04: a fresh `Run` drops the role's session and journals `ticket.escalated`; a park at a cap journals `ticket.parked`, which notifies; `approve_ticket` restarts a ticket parked at its cap; doctor moves `loop_ask_at_cap` to `loop_at_cap`; the Workflow view carries `loop_at_cap` (SP22).

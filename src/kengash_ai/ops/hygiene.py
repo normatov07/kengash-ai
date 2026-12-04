@@ -142,6 +142,8 @@ def old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
         found.append("tokens.per_ticket_max")
     if "fallback_on_rate_limit" in own:
         found.append("fallback_on_rate_limit")
+    if "loop_ask_at_cap" in own:
+        found.append("loop_ask_at_cap")
     skill = own.get("skill") or {}
     found += [f"skill.{k}" for k, (old, _) in OLD_SKILL_CAPS.items() if skill.get(k) == old]
     flows = own.get("workflows") or {}
@@ -182,6 +184,10 @@ def fix_old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
             changes[key] = NEW_TOKEN_CAP
         elif key == "fallback_on_rate_limit":
             changes["fallback_on_error"] = bool(own["fallback_on_rate_limit"])
+        elif key == "loop_ask_at_cap":  # SP22: ask became escalate, its off became park
+            if "loop_at_cap" not in own:
+                changes["loop_at_cap"] = "escalate" if own[key] is not False else "park"
+            changes[key] = None
         elif key.startswith("skill."):
             changes[key] = OLD_SKILL_CAPS[key.removeprefix("skill.")][1]
         elif key.startswith("workflows."):

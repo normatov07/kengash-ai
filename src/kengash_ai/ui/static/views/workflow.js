@@ -15,7 +15,8 @@ import { armed, bindScope, configBar, loadScoped, scopeOf } from "../scope.js";
 const state = { scope: null, tab: "", selected: "", drafts: {}, loops: {}, routing: {}, flags: {}, dry: false, zoom: 1, fitted: false, picking: null };
 const IMP = { simple: "#68A4E0", standard: "#D8B24C", critical: "#EF7A72" };
 const IMPORTANCES = ["simple", "standard", "critical"];
-const FLAGS = { "review.diff_only": "review_diff_only", "sessions.reuse": "sessions_reuse", loop_ask_at_cap: "loop_ask_at_cap" };
+const FLAGS = { "review.diff_only": "review_diff_only", "sessions.reuse": "sessions_reuse", loop_at_cap: "loop_at_cap" };
+const AT_CAP = { escalate: "Retry once in a fresh session, then park", ask: "Ask me", park: "Park the ticket" };
 const NAME = /^[a-z][a-z0-9_-]{0,30}$/;
 
 // --- pure edits of a workflow draft {steps, on_fail}; send-back edges only go up -----------
@@ -121,7 +122,8 @@ function routing(data) {
     <div class="routes"><div class="route-head faint"><span></span><span>importance</span><span>workflow</span><span>max loops</span></div>${IMPORTANCES.map((imp) => html`<div class="route ${imp === "critical" ? "is-crit" : ""}"><span class="bar" style="background: ${IMP[imp]}"></span><label class="route-name" for="wf-route-${imp}">${imp}</label>
       <select id="wf-route-${imp}" class="select route-flow ${data.set_here.includes(`routing.${imp}`) ? "set" : ""}" data-route="${imp}">${data.names.map((name) => html`<option value="${name}" ${name === routeOf(data, imp) ? "selected" : ""}>${name}</option>`)}</select>
       <label class="sr-only" for="wf-loops-${imp}">${imp} max loops</label><input id="wf-loops-${imp}" class="mono route-loops ${data.set_here.includes(`loop_max.${imp}`) ? "set" : ""}" type="number" min="1" max="20" data-loops="${imp}" value="${loopsOf(data, imp)}"></div>`)}</div>
-    <label class="check"><input type="checkbox" data-flag="loop_ask_at_cap" ${flagOf(data, "loop_ask_at_cap") ? "checked" : ""}>Ask me before granting extra loops (off: park the ticket)</label>
+    <label class="check" for="wf-at-cap">At the loop limit
+      <select id="wf-at-cap" class="select" data-flag="loop_at_cap">${Object.entries(AT_CAP).map(([value, label]) => html`<option value="${value}" ${value === flagOf(data, "loop_at_cap") ? "selected" : ""}>${label}</option>`)}</select></label>
   </div></section>`;
 }
 
@@ -440,7 +442,7 @@ export function bind(root, app, data, bar) {
     }
     const flag = event.target.closest("[data-flag]");
     if (flag) {
-      state.flags[flag.dataset.flag] = flag.checked;
+      state.flags[flag.dataset.flag] = flag.type === "checkbox" ? flag.checked : flag.value;
       return dirty();
     }
   });

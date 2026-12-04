@@ -117,7 +117,7 @@ def _count_step(
         row.passed += extra.get("verdict") == "pass"
 
 
-_GATE_OPEN = frozenset({"ticket.needs_approval", "ticket.stalled"})
+_GATE_OPEN = frozenset({"ticket.needs_approval", "ticket.stalled", "ticket.parked"})
 _GATE_CLOSE = frozenset({"ticket.approved", "ticket.moved", "ticket.claimed"})
 
 

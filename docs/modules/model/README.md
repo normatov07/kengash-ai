@@ -65,3 +65,4 @@ Pydantic schemas and error types that every other unit shares. No I/O and no imp
 - 2026-12-04: `ErrorKind` gains `model`: the CLI does not know the model it was given (SP22).
 - 2026-12-04: `ProviderOptions.permission` (auto | allowlist, default auto) and `StepRequest.permission` (SP22).
 - 2026-12-04: `SkillCaps` defaults are 150 lines and 1,200 words (SP22).
+- 2026-12-04: `Settings.loop_at_cap` (escalate | ask | park, default escalate; `loop_ask_at_cap: false` alone still parks) and `TicketState.escalated` (SP22).

@@ -155,7 +155,8 @@ def approve_ticket(
         ticket = doc.meta
         state = runtime.load_ticket_state(paths, ticket_id)
         approval = state.approval
-        if ticket.status != workflow.NEEDS_APPROVAL or approval is None:
+        capped = ticket.status == workflow.PARKED and approval == "loop_cap"  # SP22
+        if (ticket.status != workflow.NEEDS_APPROVAL and not capped) or approval is None:
             raise UserError(f"{ticket_id} is not waiting for approval")
         if note is not None and approval != "blocked":
             raise UserError("--note answers a blocked ticket")

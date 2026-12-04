@@ -46,7 +46,12 @@ DONE = Halt(AWAITING_MERGE, "every step passed")
 
 
 def settings(agents: dict[str, Any] | None = None, **fields: Any) -> Settings:
-    data = {"agents": AGENTS | (agents or {}), "workflows": WORKFLOWS, "merge": {"mode": "ask"}}
+    data = {
+        "agents": AGENTS | (agents or {}),
+        "workflows": WORKFLOWS,
+        "merge": {"mode": "ask"},
+        "loop_at_cap": "ask",  # these tests pin the asking gates; SP22's own pin escalate
+    }
     data |= fields
     return Settings.model_validate(data)
 
@@ -129,8 +134,8 @@ def test_a_failure_at_the_loop_cap_asks_the_user_or_parks() -> None:
     routed = after(settings(), progress(loop=4), fail("a1"))
     assert routed.decision == Halt(NEEDS_APPROVAL, "loop cap: 4 of 4", "loop_cap")
     assert (routed.progress.step, routed.progress.loop) == ("implement", 4)
-    parked = after(settings(loop_ask_at_cap=False), progress(loop=4), fail("a1"))
-    assert parked.decision == Halt(PARKED, "loop cap: 4 of 4")
+    parked = after(settings(loop_at_cap="park"), progress(loop=4), fail("a1"))
+    assert parked.decision == Halt(PARKED, "loop cap: 4 of 4", "loop_cap")
 
 
 def test_the_same_finding_failing_twice_in_a_row_stalls() -> None:

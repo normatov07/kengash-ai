@@ -38,6 +38,7 @@ class Progress:
     tokens_max: int
     streaks: Mapping[str, Mapping[str, int]] = field(default_factory=dict)
     plan_rounds: int = 0
+    escalated: bool = False  # took its one fresh retry at a cap or stall (SP22)
 
 
 @dataclass(frozen=True)
@@ -52,10 +53,11 @@ class Outcome:
 
 @dataclass(frozen=True)
 class Run:
-    """Run `step` at `loop`."""
+    """Run `step` at `loop`; `fresh`: in a new session, not the role's kept one (SP22)."""
 
     step: str
     loop: int
+    fresh: bool = False
 
 
 @dataclass(frozen=True)
@@ -233,11 +235,38 @@ def _count(settings: Settings, progress: Progress, step: str, outcome: Outcome) 
     return replace(progress, streaks={**progress.streaks, step: streak}, plan_rounds=rounds)
 
 
+def _at_cap(
+    settings: Settings, progress: Progress, step: str, reason: str, *, stall: bool
+) -> Routed:
+    """A ticket out of loops (`stall`: going nowhere before that), by `loop_at_cap` (SP22 spec
+    §3.5). `escalate`: once, back to the failing step's `on_fail` target in a fresh session
+    with `loop_grant` more loops and its counters cleared; the next time, `park`. `park`:
+    parked, so independent work goes on, until `kengash approve --loops`. `ask`: as before."""
+    if settings.loop_at_cap == "ask":
+        if stall:
+            return _out_of_tries(settings, progress, step, reason)
+        back = replace(progress, step=settings.workflows[progress.workflow].on_fail[step])
+        return Routed(Halt(NEEDS_APPROVAL, reason, "loop_cap"), back)
+    target = settings.workflows[progress.workflow].on_fail.get(step, step)
+    back = replace(progress, step=target, plan_rounds=0, streaks={**progress.streaks, step: {}})
+    if settings.loop_at_cap == "escalate" and not progress.escalated:
+        fresh = replace(
+            back,
+            loop=back.loop + 1,
+            loop_max=back.loop_max + settings.loop_grant,
+            escalated=True,
+        )
+        return Routed(Run(target, fresh.loop, fresh=True), fresh)
+    if progress.escalated:
+        reason = f"parked after escalation: {reason}"
+    return Routed(Halt(PARKED, reason, "loop_cap"), back)
+
+
 def _out_of_tries(settings: Settings, progress: Progress, step: str, reason: str) -> Routed:
-    """A ticket going nowhere: `stalled`, or in Auto mode the one question it may ask, whether to
-    raise its loop limit. A raised limit goes back to the failing step's `on_fail` target with
-    its counters cleared, so it tries something new (SP21 spec §3)."""
-    if settings.loop_start != "auto" or not settings.loop_ask_at_cap:
+    """Under `loop_at_cap: ask`, a ticket going nowhere: `stalled`, or in Auto mode the one
+    question it may ask, whether to raise its loop limit. A raised limit goes back to the
+    failing step's `on_fail` target with its counters cleared (SP21 spec §3)."""
+    if settings.loop_start != "auto":
         return Routed(Halt(STALLED, reason), progress)
     target = settings.workflows[progress.workflow].on_fail.get(step, step)
     back = replace(progress, step=target, plan_rounds=0, streaks={**progress.streaks, step: {}})
@@ -248,12 +277,12 @@ def _failed(settings: Settings, progress: Progress, step: str) -> Routed:
     limit = settings.plan.review_max
     if step == "review_plan" and progress.plan_rounds >= limit:
         reason = f"plan review failed {progress.plan_rounds} rounds (plan.review_max: {limit})"
-        return _out_of_tries(settings, progress, step, reason)
+        return _at_cap(settings, progress, step, reason, stall=True)
     streak = progress.streaks.get(step, {})
     repeated = sorted(fp for fp, runs in streak.items() if runs >= settings.stall_repeat)
     if repeated:
         reason = f"same finding failed {settings.stall_repeat} loops in a row: "
-        return _out_of_tries(settings, progress, step, reason + ", ".join(repeated))
+        return _at_cap(settings, progress, step, reason + ", ".join(repeated), stall=True)
     target = settings.workflows[progress.workflow].on_fail.get(step)
     if target is None:
         return Routed(Halt(FAILED, f"{step} failed and has no on_fail step"), progress)
@@ -263,7 +292,6 @@ def _failed(settings: Settings, progress: Progress, step: str) -> Routed:
     if back.loop < back.loop_max:
         back = replace(back, loop=back.loop + 1)
         return Routed(Run(target, back.loop), back)
-    reason = f"loop cap: {back.loop} of {back.loop_max}"
-    if settings.loop_ask_at_cap:
-        return Routed(Halt(NEEDS_APPROVAL, reason, "loop_cap"), back)
-    return Routed(Halt(PARKED, reason), back)
+    return _at_cap(
+        settings, progress, step, f"loop cap: {back.loop} of {back.loop_max}", stall=False
+    )

@@ -279,6 +279,8 @@ def _parse(text: str, source: str) -> dict[str, Any]:
                 if new in nested:
                     raise UserError(f"{source}: use {new} only, not {old}")
                 nested[new] = nested.pop(old)
+        if nested.get("loop_ask_at_cap") is False and "loop_at_cap" not in nested:
+            nested["loop_at_cap"] = "park"  # this layer's own choice, over the seed's (SP22)
         return nested
 
     return copy.deepcopy(_layers.get_or_make(digest(text.encode()), make))

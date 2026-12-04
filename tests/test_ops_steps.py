@@ -910,7 +910,7 @@ def test_a_blocked_reply_skips_the_checks(
 def test_a_check_failure_at_the_loop_cap_still_says_why(
     engine: Engine, fake_clis: FakeClis
 ) -> None:
-    write_settings(engine.paths, checks_settings(BOOM, turns=0))
+    write_settings(engine.paths, checks_settings(BOOM, turns=0) + "loop_at_cap: ask\n")
     doc = engine.ticket()
     doc.meta.loop_max = 1
     documents.save_ticket(engine.paths.project(engine.slug), doc)
