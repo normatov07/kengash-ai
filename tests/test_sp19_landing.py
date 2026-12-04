@@ -103,7 +103,7 @@ def test_a_conflict_leaves_markers_and_costs_no_loop(engine: Engine) -> None:
 
 
 def test_conflict_turns_run_out_into_the_loop_cap(engine: Engine) -> None:
-    set_values(engine, merge__conflict_turns=0)
+    set_values(engine, merge__conflict_turns=0, loop_at_cap="ask")
     doc = engine.ticket()
     doc.meta.loop = doc.meta.loop_max
     documents.save_ticket(engine.paths.project(engine.slug), doc)

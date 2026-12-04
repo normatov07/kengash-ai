@@ -12,7 +12,7 @@ You implement one ticket in this worktree. The Handoff holds the plan when there
 1. When the Handoff holds no plan, you are also the planner: read the code the Scope touches until you can name the files, functions and tests; keep every `Provides` line exactly. Start the handoff with `Plan: <path>: <change>` lines, then build.
 2. Name the authority: the file whose values the Acceptance must match, such as a spec, schema or data file. Where prose (a design document, a README, a comment) disagrees with that file, build to the file and say so under `Left`.
 3. `## Files` holds the plan's files as they are now: work from those and read only what it leaves out, several files per turn. Once you edit a file, that copy is out of date.
-4. The Handoff and Memory are notes. Where they disagree with the code, trust the code and the Acceptance, and say why in the handoff. Keep to the plan's files.
+4. The Handoff and Memory are notes. Where they disagree with the code, trust the code and the Acceptance, and say why in the handoff. Keep to the plan's files and the callers rule 6 finds.
 
 ## Build
 
@@ -28,7 +28,7 @@ You implement one ticket in this worktree. The Handoff holds the plan when there
 8. When your tools allow it, run the Checks block's lint command and only the test files you added or changed, one at a time, each in the foreground until it ends. kengash runs the whole suite after your reply and sends back what fails. A test that fails twice the same way needs a different approach; if you have none, say so under `Left`.
 9. When the prompt says a step sent this back, fix the cause that Check output or each Finding names, the first error first, then run only that test. The second time the same cause comes back, first write a test that reproduces it, then change one thing at a time.
 10. When Findings are given, fix every one, or say in the handoff why one is wrong.
-11. kengash commits after the step: leave commits, pushes and branches to it.
+11. Stay on the ticket's branch with your work uncommitted: kengash commits after the step, and it alone pushes, merges and changes branches.
 12. When part of the Scope needs what only the user can give (a login, a file, an install, a choice the Scope leaves open), do the rest and write one handoff line `BLOCKED: <what you need and why>`. kengash stops the ticket and asks the user. A failing check or a command your tools refused is not a block: write `checks not run`.
 
 ## Reply

@@ -7,8 +7,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import Engine, FakeClis, write_settings
-from test_ops_steps import QUOTA_RESET, REVIEW_FAIL
+import test_sp19_landing as landing
+import test_workflow
+from conftest import SIMPLE_PLANNED, SIMPLE_SP22, Engine, FakeClis, write_settings
+from test_ops_steps import QUOTA_RESET, REVIEW_FAIL, REVIEW_PASS
 from test_workflow import fail as wf_fail
 from test_workflow import progress as wf_progress
 from test_workflow import settings as wf_settings
@@ -19,10 +21,24 @@ from kengash_ai import journal, settings, workflow
 from kengash_ai.adapters import base
 from kengash_ai.adapters.claude import Claude
 from kengash_ai.cli import _command_tree, app
-from kengash_ai.model import Event, ProviderStatus, Settings, StepRequest
+from kengash_ai.model import Event, ProviderStatus, SessionRef, Settings, StepRequest, UserError
 from kengash_ai.model.settings import SkillCaps
-from kengash_ai.ops import controls, hygiene, notify, prompts, queue, skills, stats, steps
+from kengash_ai.ops import (
+    controls,
+    hygiene,
+    merging,
+    notify,
+    prompts,
+    queue,
+    skills,
+    slots,
+    stats,
+    steps,
+    views,
+    waiting,
+)
 from kengash_ai.store import StorePaths, documents, runtime
+from kengash_ai.store.seed import package_default
 from kengash_ai.workflow import NEEDS_APPROVAL, PARKED, STALLED, Halt, Progress, Run
 
 # --- §3.1 lead time and the quota counter ---
@@ -73,7 +89,7 @@ def test_lead_time_splits_work_gates_quota_and_other(
     found = stats.compute(store_paths, "app", 7)
     assert (found.lead.tickets, found.lead.median_min) == (1, 130)
     assert (found.lead.work_min, found.lead.gate_min, found.lead.quota_min) == (30, 60, 30)
-    assert found.lead.shares() == {"work": 23, "gates": 46, "quota": 23, "other": 8}
+    assert found.lead.shares == {"work": 23, "gates": 46, "quota": 23, "other": 8}
 
 
 def test_a_wait_with_no_resume_is_not_quota(
@@ -87,7 +103,7 @@ def test_a_wait_with_no_resume_is_not_quota(
     monkeypatch.setattr(journal, "read", lambda paths, since: iter(events))
     found = stats.compute(store_paths, "app", 7)
     assert found.quota_minutes == 0
-    assert found.lead.tickets == 0 and found.lead.shares()["work"] == 0
+    assert found.lead.tickets == 0 and found.lead.shares["work"] == 0
 
 
 def test_stats_prints_the_lead_line(
@@ -153,12 +169,19 @@ def test_an_empty_live_list_proves_nothing(store_paths: StorePaths, registered_r
 
 @pytest.mark.parametrize(
     ("cli", "dead"),
-    [("claude/opus", False), ("claude/claude-opus-5-5", False), ("claude/opus-4-6-thinking", True)],
+    [
+        ("claude/opus", False),
+        ("claude/claude-opus-5-5", False),
+        ("claude/opus[1m]", False),
+        ("claude/opusplan", False),
+        ("claude/opus-4-6-thinking", True),
+    ],
 )
 def test_claude_takes_aliases_and_full_ids(
     store_paths: StorePaths, registered_repo: Path, cli: str, dead: bool
 ) -> None:
-    write_settings(store_paths, implementer(f"fallback: [{cli}]"))
+    write_settings(store_paths, implementer(f'fallback: ["{cli}"]'))
+    assert settings.load(store_paths, None).agents["implementer"].fallback == [cli]
     assert bool(model_messages(store_paths, ["gemini-4-hydrogen-high"])) is dead
 
 
@@ -554,3 +577,204 @@ def test_doctor_fix_moves_loop_ask_at_cap(
     own = settings.scope_layer(store_paths, None)
     assert own == {"loop_at_cap": mode}
     assert settings.load(store_paths, None).loop_at_cap == mode
+
+
+# --- final review fixes ---
+
+
+def test_work_is_the_step_span_not_the_last_call(
+    monkeypatch: pytest.MonkeyPatch, store_paths: StorePaths
+) -> None:
+    events = [
+        event("ticket.claimed", "a", "10:00"),
+        event("step.start", "a", "10:00", step="implement"),
+        # a fix turn replaced the step's result: duration_s is the last call's 5 minutes
+        event("step.end", "a", "10:20", step="implement", role="implementer", duration_s=300),
+        event("ticket.merged", "a", "10:20", loop=1),
+    ]
+    monkeypatch.setattr(journal, "read", lambda paths, since: iter(events))
+    assert stats.compute(store_paths, "app", 7).lead.work_min == 20
+
+
+def test_a_dead_workers_wait_is_closed_by_the_next_start(
+    monkeypatch: pytest.MonkeyPatch, store_paths: StorePaths
+) -> None:
+    events = [
+        event("ticket.claimed", "a", "10:00"),
+        event("step.start", "a", "10:00", step="implement"),
+        event("step.quota_wait", "a", "10:05", step="implement"),  # the worker died here
+        event("step.start", "a", "14:00", step="implement"),
+        event("step.quota_resume", "a", "14:01", step="implement"),  # an old slot-wait line
+        event("step.end", "a", "14:10", step="implement", role="implementer", duration_s=600),
+        event("ticket.merged", "a", "14:10", loop=1),
+    ]
+    monkeypatch.setattr(journal, "read", lambda paths, since: iter(events))
+    found = stats.compute(store_paths, "app", 7)
+    assert (found.quota_minutes, found.lead.quota_min) == (0, 0)
+
+
+def test_a_slot_wait_journals_no_quota_resume(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tries = iter([False, True])
+    real = slots.acquire
+    monkeypatch.setattr(
+        slots, "acquire", lambda paths, entry: next(tries, True) and real(paths, entry)
+    )
+    monkeypatch.setattr(steps, "sleep", lambda seconds: None)
+    fake_clis.queue("claude", fixture="claude/work_resume.json")
+    steps.run_job("7b55e0c1", steps=1)
+    assert "step.quota_resume" not in [e.type for e in journal.read(store_paths)]
+
+
+def test_stats_json_carries_the_shares(
+    monkeypatch: pytest.MonkeyPatch, store_paths: StorePaths
+) -> None:
+    monkeypatch.setattr(journal, "read", lambda paths, since: iter(lead_events()))
+    monkeypatch.setattr(StorePaths, "default", staticmethod(lambda: store_paths))
+    result = CliRunner().invoke(app, ["stats", "--json"])
+    lead = json.loads(result.output)["lead"]
+    assert lead["shares"] == {"work": 23, "gates": 46, "quota": 23, "other": 8}
+
+
+def capped_conflict(engine: Engine, *, escalated: bool) -> None:
+    landing.set_values(engine, merge__conflict_turns=0)
+    doc = engine.ticket()
+    doc.meta.loop = doc.meta.loop_max
+    doc.meta.sessions["implementer"] = SessionRef(provider="codex", model="default", id="s-1")
+    documents.save_ticket(engine.paths.project(engine.slug), doc)
+    state = engine.state()
+    state.escalated = escalated
+    runtime.save_ticket_state(engine.paths, "7b55e0c1", state)
+    landing.conflict(engine)
+
+
+def test_a_merge_send_back_at_the_cap_escalates(engine: Engine, store_paths: StorePaths) -> None:
+    capped_conflict(engine, escalated=False)
+    with pytest.raises(UserError, match="sent back to implement in a fresh session"):
+        merging.merge_ticket("7b55e0c1", project=None, by="user")
+    meta = engine.ticket().meta
+    assert (meta.status, meta.step, meta.loop) == ("in_queue/ready", "implement", 4)
+    assert meta.loop_max == 3 + Settings().loop_grant and "implementer" not in meta.sessions
+    assert engine.state().escalated
+    assert "ticket.escalated" in [e.type for e in journal.read(store_paths)]
+
+
+def test_a_second_merge_send_back_at_the_cap_parks(engine: Engine, store_paths: StorePaths) -> None:
+    capped_conflict(engine, escalated=True)
+    with pytest.raises(UserError, match="parked after escalation"):
+        merging.merge_ticket("7b55e0c1", project=None, by="user")
+    assert engine.ticket().meta.status == "in_queue/parked"
+    assert engine.state().approval == "loop_cap"
+    assert "ticket.parked" in [e.type for e in journal.read(store_paths)]
+
+
+def test_auto_mode_keeps_history_changing_git_out_of_routine(tmp_path: Path) -> None:
+    argv = Claude().command(request(tmp_path, permission="auto"))
+    told = json.loads(argv[argv.index("--settings") + 1])["autoMode"]["environment"][1]
+    routine, _, not_routine = told.partition("Not routine")
+    assert "merges another branch into the current one" in routine
+    for risky in ("switching branches", "reset", "rebase", "stash", "push"):
+        assert risky in not_routine, risky
+
+
+def test_a_ticket_left_at_a_dropped_plan_step_starts_at_the_first_step() -> None:
+    one_session = {"steps": ["implement", "review_code"], "on_fail": {"review_code": "implement"}}
+    flows = {**test_workflow.WORKFLOWS, "standard": one_session}
+    resolved = wf_settings(workflows=flows)
+    routed = workflow.before(resolved, wf_progress("review_plan", loop=2))
+    assert routed.decision == Run("implement", 2)
+    gone = workflow.before(resolved, wf_progress("perf_review", loop=2))
+    assert gone.decision == Halt(workflow.FAILED, "workflow standard has no step perf_review")
+
+
+def test_doctor_says_what_fix_drops_from_a_workflow(
+    store_paths: StorePaths, registered_repo: Path
+) -> None:
+    write_settings(store_paths, "workflows:\n" + OLD_SIMPLE, slugs=(None,))
+    messages = [note.message for note in hygiene.checks(store_paths, fix=False)]
+    expected = (
+        "defaults: workflow simple still plans in its own step; "
+        "run: kengash doctor --fix (drops plan and review_plan; the implementer plans)"
+    )
+    assert expected in messages
+
+
+def test_wait_reports_a_ticket_parked_at_its_cap(engine: Engine) -> None:
+    waiting.wait(None, timeout=1)  # the conductor's cursor starts here
+    capped_conflict(engine, escalated=True)
+    with pytest.raises(UserError):
+        merging.merge_ticket("7b55e0c1", project=None, by="user")
+    found = waiting.wait(None, timeout=1)
+    assert [(e.id, e.status) for e in found.events] == [("7b55e0c1", "in_queue/parked")]
+
+
+def test_every_loop_reports_parked_tickets() -> None:
+    events = (Path(__file__).parents[1] / "skills/loop/references/events.md").read_text(
+        encoding="utf-8"
+    )
+    sections = dict(part.split("\n", 1) for part in events.split("\n## ")[1:])
+    assert "in_queue/parked" in sections["When the loop ends"]
+    assert "`parked`" in sections["Otherwise"]  # an interactive loop is told at once
+
+
+def test_parked_and_escalated_show_on_the_timeline(
+    registered_repo: Path, store_paths: StorePaths, make_ticket: Any
+) -> None:
+    project = store_paths.project("payments-api")
+    documents.save_ticket(project, make_ticket("ccccccc2", status="in_queue/parked"))
+    for kind, reason in (
+        ("ticket.escalated", "review failed"),
+        ("ticket.parked", "parked after escalation: loop cap: 6 of 6"),
+    ):
+        event = {"type": kind, "project": "payments-api", "ticket": "ccccccc2", "reason": reason}
+        journal.append(store_paths, Event.model_validate(event))
+    found = views.ticket_view(store_paths, "ccccccc2", project="payments-api")
+    assert [(row.kind, row.note) for row in found.timeline] == [
+        ("ticket.escalated", "review failed"),
+        ("ticket.parked", "parked after escalation: loop cap: 6 of 6"),
+    ]
+
+
+def test_stats_count_a_park_as_a_gate(
+    monkeypatch: pytest.MonkeyPatch, store_paths: StorePaths
+) -> None:
+    events = [event("ticket.parked", "a", "10:00", reason="parked after escalation: loop cap")]
+    monkeypatch.setattr(journal, "read", lambda paths, since: iter(events))
+    assert stats.compute(store_paths, "app", 7).gates == {"parked": 1}
+
+
+def test_the_ticket_screen_grants_loops_to_a_parked_ticket() -> None:
+    ticket = (Path(__file__).parents[1] / "src/kengash_ai/ui/static/views/ticket.js").read_text()
+    assert 'meta.status === "in_queue/parked" && data.parked_at_cap' in ticket
+
+
+def test_only_a_ticket_parked_at_its_cap_is_offered_loops(engine: Engine) -> None:
+    doc = engine.ticket()
+    doc.meta.status = "in_queue/parked"
+    documents.save_ticket(engine.paths.project(engine.slug), doc)
+    assert not views.ticket_view(engine.paths, "7b55e0c1", project=engine.slug).parked_at_cap
+    state = engine.state()
+    state.approval = "loop_cap"
+    runtime.save_ticket_state(engine.paths, "7b55e0c1", state)
+    assert views.ticket_view(engine.paths, "7b55e0c1", project=engine.slug).parked_at_cap
+
+
+def test_the_shipped_seed_builds_a_simple_ticket_in_one_session(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "package_default", package_default)  # undo keep_planner
+    for own in [store_paths.defaults / "SETTINGS.md", *store_paths.projects.glob("*/SETTINGS.md")]:
+        text = own.read_text(encoding="utf-8").replace(SIMPLE_PLANNED, SIMPLE_SP22)
+        own.write_text(text, encoding="utf-8")
+    resolved = settings.load(store_paths, "payments-api")
+    assert workflow.first_step(resolved, "simple", hitl=False) == "implement"
+    doc = engine.ticket()
+    doc.meta.status, doc.meta.step = "in_process/under_implementation", "implement"
+    documents.save_ticket(store_paths.project("payments-api"), doc)
+    fake_clis.queue("codex", fixture="codex/work_resume.jsonl", edits={"retry.py": "retries = 3\n"})
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_PASS))
+    steps.run_job("7b55e0c1", steps=2)
+    assert engine.ticket().meta.status == "in_process/awaiting_merge"
+    assert prompts.PLAN_FIRST[:40] in json.dumps(fake_clis.calls("codex")[0])
+    assert len(fake_clis.calls("claude")) == 1  # the code reviewer; no planner ran

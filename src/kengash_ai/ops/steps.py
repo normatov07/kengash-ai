@@ -67,7 +67,7 @@ PATH_POLL_S = 5  # a job waiting for another ticket's paths looks again this oft
 WAITING_PATHS = "in_process/waiting_paths"
 MERGING = merging.MERGING
 MERGING_EVENT = merging.MERGING_EVENT
-PARKED_EVENT = "ticket.parked"  # parked at a cap: a gate, unlike `kengash park` (SP22)
+PARKED_EVENT = merging.PARKED_EVENT  # parked at a cap: a gate, unlike `kengash park` (SP22)
 QUOTA_WAIT_S = 900
 PROMPT_MARGIN = 2048  # room the CLI's own additions to the prompt may take
 CRASH_WAIT_S = 20  # a passing CLI fault gets this long before its one retry (SP17)
@@ -383,7 +383,6 @@ def _take_slot(job: _Job, ready: _Ready, pick: agents.Pick) -> None:
         sleep(SLOT_POLL_S)
     step_status = lifecycle.step_status(ready.resolved, ready.step)
     _update(job, ready.step, lambda doc, state: _status(doc, step_status))
-    _journal(job, "step.quota_resume", step=ready.step)
 
 
 def _call(job: _Job, ready: _Ready, pick: agents.Pick) -> _Ran | JobEnd:

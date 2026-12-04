@@ -37,9 +37,11 @@ _RESET = re.compile(r"\|(\d{10})\b")
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 # what the auto-mode classifier is told about an editing step's workspace (SP22 spec §3.3)
 AUTO_ENVIRONMENT = (
-    "This ticket's git worktree is {cwd}: editing its files, running the project's own "
-    "scripts, tests and linters, and local git that neither pushes nor deletes branches are "
-    "routine there."
+    "This ticket's git worktree is {cwd}, on the ticket's own branch. Routine there: editing "
+    "its files; running the project's own scripts, tests and linters; and git that reads "
+    "(status, diff, log, show), stages, commits, or merges another branch into the current one. "
+    "Not routine: switching branches, reset, rebase, stash, deleting a branch, or any push, "
+    "since they can drop this ticket's earlier work."
 )
 POLL_TOOLS = ("BashOutput", "TaskOutput", "Monitor")
 

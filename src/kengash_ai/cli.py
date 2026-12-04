@@ -773,7 +773,7 @@ def show_stats(
     per = f", {found.tokens // found.merged:,} tokens per merged ticket" if found.merged else ""
     typer.echo(f"tickets: {found.merged} merged, {found.first_pass} on the first loop{per}")
     if found.lead.tickets:
-        share = found.lead.shares()
+        share = found.lead.shares
         typer.echo(
             f"lead time: median {found.lead.median_min} min per merged ticket; "
             f"work {share['work']}%, gates {share['gates']}%, "

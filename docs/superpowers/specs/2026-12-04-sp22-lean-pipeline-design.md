@@ -54,17 +54,17 @@ Kengash already wins on deterministic state (the CLI and the store), worktrees, 
 
 ### 3.1 Measure lead time, and fix the quota counter
 
-- The worker journals `step.quota_resume` when a quota wait ends. Today it never does, so `stats` reports 0 quota minutes, and the step's later work time is lost.
-- `kengash stats` adds one line per window: `lead time: median <m> min per merged ticket; work <a>%, gates <b>%, quota <c>%, other <d>%`. It is computed per merged ticket from its first `ticket.claimed` to `ticket.merged`. Work is step time, gates are `needs_approval` until the next move, and quota is quota wait until resume. `--json` carries the same numbers as `lead`.
+- The worker journals `step.quota_resume` when a quota wait ends, and only then (a wait for a provider slot is no quota wait). Today it never does, so `stats` reports 0 quota minutes, and the step's later work time is lost. A step that starts again closes a wait its dead worker left open, with no minutes.
+- `kengash stats` adds one line per window: `lead time: median <m> min per merged ticket; work <a>%, gates <b>%, quota <c>%, other <d>%`. It is computed per merged ticket from its first `ticket.claimed` to `ticket.merged`. Work is each step's time from `step.start` to `step.end` (its fix turns and checks included) less its quota wait; gates are `needs_approval`, `stalled` or `parked` until the next move; quota is quota wait until resume. `--json` carries the same numbers as `lead`, with the percentages as `shares`. A park counts as the gate `parked`.
 
 ### 3.2 Catch dead models before they crash a ticket
 
-- `kengash doctor` checks every model a switched-on agent names in `cli`, `fallback`, `escalate` and `by_importance`. Claude takes its aliases or a full `claude-…` id. A CLI with a live list (`agy models`) must list the model. An empty live list (not signed in) proves nothing and is not reported.
+- `kengash doctor` checks every model a switched-on agent names in `cli`, `fallback`, `escalate` and `by_importance`. Claude takes its aliases (`opusplan` and `default` too) or a full `claude-…` id, each with an optional `[1m]` suffix. A CLI with a live list (`agy models`) must list the model. An empty live list (not signed in) proves nothing and is not reported.
 - At run time, an "unknown model" reply is the error kind `model`. The fallback chain moves past it, like `rate_limit`, instead of failing the ticket.
 
 ### 3.3 Workers run routine commands without asking: Claude auto mode
 
-- `providers.claude.permission: auto | allowlist`, default `auto` *(call)*. Editing steps run `claude -p --permission-mode auto`, with the narrow allow rules kept (they skip the classifier) and an inline `--settings` whose `autoMode.environment` keeps `$defaults` and adds the ticket's worktree as trusted. Read-only steps keep `dontAsk` with the read tools.
+- `providers.claude.permission: auto | allowlist`, default `auto` *(call)*. Editing steps run `claude -p --permission-mode auto`, with the narrow allow rules kept (they skip the classifier) and an inline `--settings` whose `autoMode.environment` keeps `$defaults` and adds the ticket's worktree as trusted: editing, the project's scripts, and git that reads, stages, commits or merges into the current branch are routine; switching branches, reset, rebase, stash, deleting a branch and push are not. Read-only steps keep `dontAsk` with the read tools.
 - `bypass_permissions` stays opt-in. `doctor` warns when Claude Code is older than 2.1.283.
 - Codex and agy are unchanged; agy keeps its `command(...)` rules.
 
@@ -73,14 +73,14 @@ Kengash already wins on deterministic state (the CLI and the store), worktrees, 
 - New seeded workflows *(call)*: `simple: [implement, review_code]`, `standard: [implement, review_code]`, `critical: [plan, review_plan, implement, review_code, security]`. The whole-plan review (`kengash plan review`) and the ticket's `provides` contracts stay the spec. The implementer reads the code, plans, and builds in one session, so no handoff loses context.
 - When the Handoff holds no plan, the implementer writes its plan as the first lines of its handoff (`Plan:` files, interfaces, tests) and then implements, tests first.
 - The handoff cap rises from 15 to 40 lines. Role skills may be 150 lines and 1,200 words; `skill.max_lines` and `skill.max_words` default to 150 and 1,200. The rule that conductor-facing text stays short is unchanged: installed skills keep their present size. *(call; Anthropic's ceiling is 500 lines / 5k tokens.)*
-- `doctor --fix` updates the old seeded values in a scope's own file: `skill.max_lines: 80`, `skill.max_words: 400`, and `simple`/`standard` workflows that start with the old `plan` (and `review_plan`) steps. It drops only those steps and their `on_fail` entries, and keeps the rest (such as `run_tests`).
+- `doctor --fix` updates the old seeded values in a scope's own file: `skill.max_lines: 80`, `skill.max_words: 400`, and `simple`/`standard` workflows that start with the old `plan` (and `review_plan`) steps. It drops only those steps and their `on_fail` entries, and keeps the rest (such as `run_tests`). Doctor's note says so before `--fix`. An open ticket left at a dropped `plan` or `review_plan` step starts at its workflow's first step, where the implementer plans.
 
 ### 3.5 Rulings, not stalls: escalate, then park
 
 - `loop_at_cap: escalate | ask | park`, default `escalate` in every mode *(call; reverses SP21's one remaining question)*. The legacy `loop_ask_at_cap: false` means `park`. `true` was the seed, so it means the default.
-- `escalate` applies at the loop cap, a stall, or plan review out of rounds, once per ticket. Kengash adds `loop_grant` loops and routes to the failing step's `on_fail` target with its counters cleared, in a **fresh session** for that role (a context reset). The role's `escalate` model runs it when one is set. Journal: `ticket.escalated`.
+- `escalate` applies at the loop cap, a stall, plan review out of rounds, or a merge send-back (a failing check or a conflict) at the loop cap, once per ticket. Kengash adds `loop_grant` loops and routes to the failing step's `on_fail` target with its counters cleared, in a **fresh session** for that role (a context reset). The role's `escalate` model runs it when one is set. Journal: `ticket.escalated`.
 - The second time a ticket hits one of these limits, it is parked (`in_queue/parked`, with `approval: loop_cap` kept) and the user is notified. Its paths and slot are released, so independent tickets go on. `kengash approve <id> --loops N` restarts a ticket parked this way.
-- The loop skill in Auto mode asks nothing and lists parked and `blocked:` tickets in its final report.
+- `kengash wait` reports `ticket.parked`. The loop skill in Auto mode asks nothing; in every mode it lists parked and `blocked:` tickets in its final report. The Ticket screen offers `Grant +N loops` on a ticket parked at its cap, and its timeline shows `ticket.escalated` and `ticket.parked`.
 
 ### 3.6 Skills rewritten from the review evidence
 

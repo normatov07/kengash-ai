@@ -33,6 +33,7 @@ MERGEABLE = (workflow.AWAITING_MERGE, workflow.BRANCH_READY)
 # under `merge.mode: auto` kengash merges by itself: no gate until a merge cannot finish
 MERGING = "every step passed; merging"
 MERGING_EVENT = "ticket.merging"
+PARKED_EVENT = "ticket.parked"  # parked at a loop cap: a gate the user is told about (SP22)
 
 
 @dataclass
@@ -315,7 +316,40 @@ def _send_back(
     )
     state.conflict_turns += int(free)
     before = ticket.status
-    if free or ticket.loop < ticket.loop_max:
+    at_cap = resolved.loop_at_cap
+    fresh = not (free or ticket.loop < ticket.loop_max) and at_cap == "escalate"
+    if fresh and not state.escalated:  # one fresh retry with more loops (SP22 spec §3.5)
+        ticket.loop += 1
+        ticket.loop_max += resolved.loop_grant
+        state.escalated = True
+        ticket.sessions.pop(resolved.role_of(ticket.step) or "", None)
+        ticket.status = "in_queue/ready"
+        message = (
+            f"{back.head}; {ticket.id} sent back to implement in a fresh session "
+            f"(loop {ticket.loop} of {ticket.loop_max})"
+        )
+        event = Event.model_validate(
+            {
+                "type": "ticket.escalated",
+                "project": slug,
+                "ticket": ticket.id,
+                "from": "merge",
+                "step": ticket.step,
+                "loop": ticket.loop,
+                "loop_max": ticket.loop_max,
+                "reason": back.reason,
+                "by": by,
+            }
+        )
+    elif at_cap != "ask" and not (free or ticket.loop < ticket.loop_max):
+        ticket.status = workflow.PARKED
+        state.approval = "loop_cap"
+        cap = f"loop cap: {ticket.loop} of {ticket.loop_max}"
+        message = f"{back.head}; {ticket.id} " + (
+            f"parked after escalation: {cap}" if state.escalated else f"parked at the {cap}"
+        )
+        event = lifecycle.status_event(slug, ticket, before, message, by=by, kind=PARKED_EVENT)
+    elif free or ticket.loop < ticket.loop_max:
         ticket.loop += int(not free)
         ticket.status = "in_queue/ready"
         message = f"{back.head}; {ticket.id} sent back to implement (loop {ticket.loop})"

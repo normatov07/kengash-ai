@@ -21,6 +21,7 @@ AWAITING_MERGE = "in_process/awaiting_merge"
 PARKED = "in_queue/parked"
 BRANCH_READY = "done/branch_ready"
 
+PLANNING = ("plan", "review_plan")  # steps simple and standard workflows lost in SP22
 _DIGITS = re.compile(r"[0-9]+")
 _SPACES = re.compile(r"\s+")
 
@@ -128,6 +129,12 @@ def before(settings: Settings, progress: Progress) -> Routed:
     if step is None:
         return _end(settings, progress)
     if step not in steps_for(settings, progress.workflow, hitl=progress.hitl):
+        if step in PLANNING and step not in settings.workflows[progress.workflow].steps:
+            # its workflow lost the planner (SP22 doctor --fix): the implementer plans
+            return before(
+                settings,
+                replace(progress, step=first_step(settings, progress.workflow, hitl=progress.hitl)),
+            )
         if step not in settings.workflows[progress.workflow].steps:
             reason = f"workflow {progress.workflow} has no step {step}"
             return Routed(Halt(FAILED, reason), progress)
