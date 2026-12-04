@@ -709,6 +709,7 @@ def _request(
         allow_api_key=options.allow_api_key,
         user_config=options.user_config,
         bypass=resolved.agents[pick.role].bypass_permissions,
+        permission=options.permission,
         prior_usage=ready.state.totals.get(pick.role) if resume else None,
         soft_s=None if pick.provider == "shell" else steering.soft_min * 60,
         poll_max=steering.poll_max,

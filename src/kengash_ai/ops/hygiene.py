@@ -185,7 +185,43 @@ def checks(
     notes += _fallbacks(paths, registry.projects)
     if statuses is not None:
         notes += model_notes(paths, statuses)
+        notes += _auto_mode(paths, statuses)
     return notes
+
+
+def _auto_mode(paths: StorePaths, statuses: Mapping[str, ProviderStatus]) -> list[Note]:
+    """At most one auto-mode warning: the first scope that asks for it is enough."""
+    claude = statuses.get("claude")
+    if claude is None or not claude.installed:
+        return []
+    for scope in [None, *sorted(load_registry(paths).projects)]:
+        try:
+            resolved = settings.load(paths, scope)
+        except (KengashError, UserError):
+            continue
+        note = auto_mode_note(claude, resolved.provider("claude").permission)
+        if note is not None:
+            return [note]
+    return []
+
+
+AUTO_MIN_VERSION = (2, 1, 283)  # the first Claude Code whose `-p` takes `--permission-mode auto`
+_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+def auto_mode_note(status: ProviderStatus, permission: str) -> Note | None:
+    """A warning when editing steps ask for auto mode from a Claude Code too old for it."""
+    found = _VERSION.search(status.version or "")
+    if permission != "auto" or found is None:
+        return None
+    version = tuple(int(part) for part in found.groups())
+    if version >= AUTO_MIN_VERSION:
+        return None
+    need = ".".join(map(str, AUTO_MIN_VERSION))
+    return Note(
+        f"Claude Code {found.group(0)} is older than {need}, which auto mode needs: install "
+        "a newer Claude Code, or switch providers.claude.permission to allowlist"
+    )
 
 
 CLAUDE_ID = re.compile(r"^claude-[a-z0-9.-]+$")  # a full model id, which `--model` also takes

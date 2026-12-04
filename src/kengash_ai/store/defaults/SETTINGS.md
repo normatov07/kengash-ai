@@ -57,9 +57,11 @@ paths: {shared: ["*.g.dart", "*.freezed.dart", "*.generated.*"], max_overlap: 2}
 context.max_kib: 64
 
 # providers: allow_api_key keeps API-key variables in worker environments;
-# user_config lets workers load your own hooks, plugins and MCP servers
+# user_config lets workers load your own hooks, plugins and MCP servers;
+# permission: auto lets Claude Code's classifier approve routine commands in editing steps,
+# allowlist runs only the named checks
 providers:
-  claude:      {allow_api_key: false, user_config: false}
+  claude:      {allow_api_key: false, user_config: false, permission: auto}
   codex:       {allow_api_key: false, user_config: false}
   antigravity: {allow_api_key: false, user_config: false}
 

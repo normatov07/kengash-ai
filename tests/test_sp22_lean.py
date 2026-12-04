@@ -1,5 +1,6 @@
 """Lean pipeline: lead time, model checks, auto mode, one-session builds, escalation (SP22)."""
 
+import json
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,9 @@ from kengash_ai import journal
 from kengash_ai.adapters import base
 from kengash_ai.adapters.claude import Claude
 from kengash_ai.cli import app
-from kengash_ai.model import Event, ProviderStatus
+from kengash_ai.model import Event, ProviderStatus, StepRequest
 from kengash_ai.ops import hygiene, stats, steps
-from kengash_ai.store import StorePaths
+from kengash_ai.store import StorePaths, documents
 
 # --- §3.1 lead time and the quota counter ---
 
@@ -183,3 +184,69 @@ def test_an_unknown_model_falls_back(
     assert end.status != "in_process/failed"
     argv = fake_clis.calls("claude")[-1]["argv"]
     assert argv[argv.index("--model") + 1] == "sonnet"
+
+
+# --- §3.3 claude editing steps in auto mode ---
+
+
+def request(tmp_path: Path, **fields: Any) -> StepRequest:
+    base_fields: dict[str, Any] = {
+        "role": "implementer",
+        "cwd": tmp_path,
+        "prompt": "p",
+        "output": "work",
+        "profile": "edit_worktree",
+        "timeout_s": 60,
+        "log": tmp_path / "log",
+    }
+    return StepRequest(**{**base_fields, **fields})
+
+
+def test_editing_steps_use_auto_mode(tmp_path: Path) -> None:
+    argv = Claude().command(request(tmp_path, permission="auto", test_cmd="uv run pytest"))
+    assert argv[argv.index("--permission-mode") + 1] == "auto" and "acceptEdits" not in argv
+    environment = json.loads(argv[argv.index("--settings") + 1])["autoMode"]["environment"]
+    assert environment[0] == "$defaults" and str(tmp_path) in environment[1]
+    assert "Bash(uv run pytest:*)" in argv and argv[-1] == "Bash(uv run pytest:*)"
+
+
+def test_allowlist_keeps_accept_edits(tmp_path: Path) -> None:
+    argv = Claude().command(request(tmp_path, permission="allowlist"))
+    assert argv[argv.index("--permission-mode") + 1] == "acceptEdits" and "--settings" not in argv
+
+
+def test_read_only_ignores_permission(tmp_path: Path) -> None:
+    argv = Claude().command(request(tmp_path, profile="read_only", permission="auto"))
+    assert argv[argv.index("--permission-mode") + 1] == "dontAsk"
+
+
+def test_bypass_still_wins(tmp_path: Path) -> None:
+    argv = Claude().command(request(tmp_path, permission="auto", bypass=True))
+    assert argv[-1] == "--dangerously-skip-permissions" and "--permission-mode" not in argv
+
+
+def test_a_worker_asks_for_auto_mode_by_default(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths
+) -> None:
+    write_settings(
+        store_paths,
+        "agents:\n  implementer: {on: true, cli: claude/sonnet, skill: implement}\n"
+        "workflows:\n"
+        "  simple: {steps: [implement, review_code], on_fail: {review_code: implement}}\n",
+    )
+    ticket = engine.ticket()
+    ticket.meta.step, ticket.meta.status = "implement", "in_process/under_implementation"
+    documents.save_ticket(store_paths.project("payments-api"), ticket)
+    fake_clis.queue("claude", fixture="claude/work_resume.json")
+    steps.run_job("7b55e0c1", steps=1)
+    argv = fake_clis.calls("claude")[0]["argv"]
+    assert argv[argv.index("--permission-mode") + 1] == "auto"
+
+
+@pytest.mark.parametrize(
+    ("version", "noted"), [("2.1.200 (Claude Code)", True), ("2.1.336", False)]
+)
+def test_doctor_warns_when_claude_is_too_old_for_auto_mode(version: str, noted: bool) -> None:
+    status = claude_status(version)
+    assert (hygiene.auto_mode_note(status, "auto") is not None) is noted
+    assert hygiene.auto_mode_note(status, "allowlist") is None

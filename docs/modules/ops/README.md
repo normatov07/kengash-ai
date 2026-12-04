@@ -132,3 +132,4 @@ Use cases shared by the CLI and the UI. Each function takes plain arguments, wor
 - 2026-11-06: `steps._call`: a `network` error gets one resumed turn (`prompts.NETWORK_PROMPT`), then the fallback under `fallback_on_error`, then fails; the commit-hook repair turn resumes a network error once too; a failed call stores the session it opened (`_keep_session`) so `kengash run` resumes it (SP12 M1).
 - 2026-12-04: the worker journals `step.quota_resume`, so `stats` counts quota waits; `stats.LeadTime` (SP22).
 - 2026-12-04: `hygiene.model_notes` (doctor warns about models a CLI does not take, from `providers.statuses`); `steps` falls back past a `model` error (SP22).
+- 2026-12-04: `steps` passes the provider's `permission`; `hygiene.auto_mode_note` warns when Claude Code is older than 2.1.283 (SP22).

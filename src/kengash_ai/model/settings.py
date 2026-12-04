@@ -255,6 +255,8 @@ class Agent(_Section):
 class ProviderOptions(_Section):
     allow_api_key: bool = False
     user_config: bool = False
+    # auto: Claude Code's classifier approves routine commands in editing steps (SP22)
+    permission: Literal["auto", "allowlist"] = "auto"
 
 
 class CustomStep(_Section):

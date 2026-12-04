@@ -35,6 +35,12 @@ READ_TOOLS = (
 ISOLATION = ("--setting-sources", "project,local", "--strict-mcp-config")
 _RESET = re.compile(r"\|(\d{10})\b")
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+# what the auto-mode classifier is told about an editing step's workspace (SP22 spec §3.3)
+AUTO_ENVIRONMENT = (
+    "This ticket's git worktree is {cwd}: editing its files, running the project's own "
+    "scripts, tests and linters, and local git that neither pushes nor deletes branches are "
+    "routine there."
+)
 POLL_TOOLS = ("BashOutput", "TaskOutput", "Monitor")
 
 
@@ -171,6 +177,18 @@ def _profile(req: StepRequest) -> list[str]:
         return ["--permission-mode", "dontAsk", "--allowedTools", *READ_TOOLS]
     named = (req.test_cmd, req.lint_cmd, *req.commands)
     commands = [f"Bash({cmd}:*)" for cmd in named if cmd.strip()]
+    if req.permission == "auto":  # narrow allow rules still skip the classifier
+        environment = ["$defaults", AUTO_ENVIRONMENT.format(cwd=req.cwd)]
+        settings = json.dumps({"autoMode": {"environment": environment}})
+        return [
+            "--permission-mode",
+            "auto",
+            "--settings",
+            settings,
+            "--allowedTools",
+            *READ_TOOLS,
+            *commands,
+        ]
     return [
         "--permission-mode",
         "acceptEdits",
