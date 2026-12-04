@@ -19,6 +19,10 @@ BY = "kengash"
 CHECKED = ("standard", "critical")  # the workflows a detected project gets `run_tests` in
 NEW_TOKEN_CAP = 3_000_000
 OLD_TOKEN_CAPS = (250_000, 1_000_000)
+# SP22: skills got room for checklists and examples; seeded workflows lost their own plan step
+OLD_SKILL_CAPS = {"max_lines": (80, 150), "max_words": (400, 1200)}
+PLANNING = ("plan", "review_plan")
+ONE_SESSION = ("simple", "standard")
 FALLBACK = ["claude/sonnet"]
 
 
@@ -138,6 +142,10 @@ def old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
         found.append("tokens.per_ticket_max")
     if "fallback_on_rate_limit" in own:
         found.append("fallback_on_rate_limit")
+    skill = own.get("skill") or {}
+    found += [f"skill.{k}" for k, (old, _) in OLD_SKILL_CAPS.items() if skill.get(k) == old]
+    flows = own.get("workflows") or {}
+    found += [f"workflows.{name}" for name in ONE_SESSION if _plans_first(flows.get(name))]
     writer = (own.get("agents") or {}).get("doc-writer")
     if not isinstance(writer, dict):
         return found
@@ -145,6 +153,24 @@ def old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
     if seeded and "fallback" not in writer:
         found.append("agents.doc-writer.fallback")  # the old seed line, not a user's agent
     return found
+
+
+def _plans_first(flow: object) -> bool:
+    """The pre-SP22 seed shape: `simple` or `standard` opening with its own plan step."""
+    steps = flow.get("steps") if isinstance(flow, dict) else None
+    if not isinstance(steps, list):
+        return False
+    return steps[:2] == ["plan", "implement"] or steps[:3] == ["plan", "review_plan", "implement"]
+
+
+def _one_session(flow: dict[str, Any]) -> dict[str, Any]:
+    """The workflow without its plan steps, nor the routes into or out of them."""
+    on_fail = flow.get("on_fail") or {}
+    return {
+        **flow,
+        "steps": [step for step in flow["steps"] if step not in PLANNING],
+        "on_fail": {k: v for k, v in on_fail.items() if k not in PLANNING and v not in PLANNING},
+    }
 
 
 def fix_old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
@@ -156,6 +182,10 @@ def fix_old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
             changes[key] = NEW_TOKEN_CAP
         elif key == "fallback_on_rate_limit":
             changes["fallback_on_error"] = bool(own["fallback_on_rate_limit"])
+        elif key.startswith("skill."):
+            changes[key] = OLD_SKILL_CAPS[key.removeprefix("skill.")][1]
+        elif key.startswith("workflows."):
+            changes[key] = _one_session(own["workflows"][key.removeprefix("workflows.")])
         else:
             changes[key] = FALLBACK
     return configure.save_settings(changes, project=slug, by=BY).keys if changes else []

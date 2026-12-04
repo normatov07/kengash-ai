@@ -35,8 +35,8 @@ step_timeout_min: 30          # a step running longer is killed and retried once
 fallback_on_error: true
 
 # token discipline
-skill.max_lines: 80
-skill.max_words: 400
+skill.max_lines: 150
+skill.max_words: 1200
 memory.compact_at_lines: 200
 memory.compactor: claude/haiku   # provider/model that compacts MEMORY.md and harvests decisions
 memory.harvest: all              # all | plans (not chat) | off: record what the user settles
@@ -78,10 +78,10 @@ agents:
   doc-writer:        {on: false, cli: antigravity,   skill: sync-docs, fallback: [claude/sonnet]}
 
 # workflows: steps run in order; on_fail routes a failing verdict back and adds a loop
+# simple and standard tickets plan and build in one implementer session (SP22)
 workflows:
-  simple:   {steps: [plan, implement, review_code], on_fail: {review_code: implement}}
-  standard: {steps: [plan, review_plan, implement, review_code],
-             on_fail: {review_plan: plan, review_code: implement}}
+  simple:   {steps: [implement, review_code], on_fail: {review_code: implement}}
+  standard: {steps: [implement, review_code], on_fail: {review_code: implement}}
   critical: {steps: [plan, review_plan, implement, review_code, security],
              on_fail: {review_plan: plan, review_code: implement, security: implement}}
 

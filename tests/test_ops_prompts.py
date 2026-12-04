@@ -152,7 +152,7 @@ def test_narrowed_rejects_unsafe_or_empty_lists(files: list[str]) -> None:
 
 
 def test_sections_and_log_lines() -> None:
-    assert prompts.handoff_text("\n".join(f"l{i}" for i in range(20))).splitlines()[-1] == "l14"
+    assert prompts.handoff_text("\n".join(f"l{i}" for i in range(50))).splitlines()[-1] == "l39"
     finding = Finding(severity="high", file="", line=0, issue="token=abc123def456ghi789", fix="f")
     assert prompts.findings_text([finding]) == "- high · -:0 · token=[REDACTED] · f"
     at = datetime(2026, 10, 23, 9, 5, tzinfo=UTC)

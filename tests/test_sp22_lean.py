@@ -10,12 +10,13 @@ from conftest import Engine, FakeClis, write_settings
 from test_ops_steps import QUOTA_RESET
 from typer.testing import CliRunner
 
-from kengash_ai import journal
+from kengash_ai import journal, settings
 from kengash_ai.adapters import base
 from kengash_ai.adapters.claude import Claude
-from kengash_ai.cli import app
+from kengash_ai.cli import _command_tree, app
 from kengash_ai.model import Event, ProviderStatus, StepRequest
-from kengash_ai.ops import hygiene, stats, steps
+from kengash_ai.model.settings import SkillCaps
+from kengash_ai.ops import hygiene, prompts, skills, stats, steps
 from kengash_ai.store import StorePaths, documents
 
 # --- §3.1 lead time and the quota counter ---
@@ -250,3 +251,96 @@ def test_doctor_warns_when_claude_is_too_old_for_auto_mode(version: str, noted: 
     status = claude_status(version)
     assert (hygiene.auto_mode_note(status, "auto") is not None) is noted
     assert hygiene.auto_mode_note(status, "allowlist") is None
+
+
+# --- §3.4 one-session builds ---
+
+OLD_STANDARD = (
+    "  standard: {steps: [plan, review_plan, implement, run_tests, review_code],\n"
+    "             on_fail: {review_plan: plan, review_code: implement, run_tests: implement}}\n"
+)
+OLD_SIMPLE = (
+    "  simple:   {steps: [plan, implement, review_code], on_fail: {review_code: implement}}\n"
+)
+CRITICAL = (
+    "  critical: {steps: [plan, review_plan, implement, review_code, security],\n"
+    "             on_fail: {review_plan: plan, review_code: implement, security: implement}}\n"
+)
+HOTFIX = "  hotfix:   {steps: [plan, implement], on_fail: {}}\n"
+
+
+def test_seeded_workflows_build_in_one_session(
+    store_paths: StorePaths, registered_repo: Path
+) -> None:
+    flows = settings.load(store_paths, None).workflows
+    assert flows["simple"].steps == ["implement", "review_code"]
+    assert flows["standard"].steps == ["implement", "review_code"]
+    assert flows["critical"].steps == [
+        "plan",
+        "review_plan",
+        "implement",
+        "review_code",
+        "security",
+    ]
+
+
+def implement_prompt(ticket: Any, handoff: str) -> str:
+    sections = {"Scope": "Rotate keys.", "Acceptance": "- [ ] rotates", "Handoff": handoff}
+    return prompts.new_prompt(
+        ticket.meta, sections, "Goal", role="implementer", step="implement", diff_stat=""
+    )
+
+
+def test_an_implementer_with_no_plan_plans_first(make_ticket: Any) -> None:
+    assert prompts.PLAN_FIRST in implement_prompt(make_ticket(), "")
+
+
+def test_an_implementer_with_a_plan_just_builds(make_ticket: Any) -> None:
+    assert prompts.PLAN_FIRST not in implement_prompt(make_ticket(), "Files: a.py: rotate")
+
+
+def test_the_handoff_keeps_forty_lines() -> None:
+    text = "\n".join(f"line {n}" for n in range(50))
+    assert len(prompts.handoff_text(text).splitlines()) == 40
+
+
+def test_role_skills_fit_the_new_caps() -> None:
+    caps = SkillCaps()
+    assert (caps.max_lines, caps.max_words) == (150, 1200)
+    assert not skills.lint([skills.roles_dir()], commands=_command_tree(), caps=caps)
+
+
+def test_doctor_fix_drops_seeded_plan_steps_only(
+    store_paths: StorePaths, registered_repo: Path
+) -> None:
+    write_settings(store_paths, "workflows:\n" + OLD_SIMPLE + OLD_STANDARD + CRITICAL + HOTFIX)
+    assert {"workflows.simple", "workflows.standard"} <= set(
+        hygiene.old_defaults(store_paths, None)
+    )
+    hygiene.fix_old_defaults(store_paths, None)
+    flows = settings.scope_layer(store_paths, None)["workflows"]
+    assert flows["simple"] == {
+        "steps": ["implement", "review_code"],
+        "on_fail": {"review_code": "implement"},
+    }
+    assert flows["standard"] == {
+        "steps": ["implement", "run_tests", "review_code"],
+        "on_fail": {"review_code": "implement", "run_tests": "implement"},
+    }
+    assert flows["critical"]["steps"] == [
+        "plan",
+        "review_plan",
+        "implement",
+        "review_code",
+        "security",
+    ]
+    assert flows["hotfix"] == {"steps": ["plan", "implement"], "on_fail": {}}
+
+
+def test_doctor_fix_updates_only_the_old_skill_caps(
+    store_paths: StorePaths, registered_repo: Path
+) -> None:
+    write_settings(store_paths, "skill.max_lines: 80\nskill.max_words: 600\n")
+    hygiene.fix_old_defaults(store_paths, None)
+    own = settings.scope_layer(store_paths, None)
+    assert own["skill"]["max_lines"] == 150 and own["skill"]["max_words"] == 600

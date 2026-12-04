@@ -56,3 +56,4 @@ Everything under `~/.kengash`: paths, atomic writes, frontmatter documents, ids,
 - 2026-10-23: `links.state_of` (any folder link), `seed.link_memory` (system spec §4.2).
 - 2026-10-23: `runtime.load_pings`; `runtime/ui.json` (`load_ui`, `save_ui` at mode 0600, `drop_ui`) (SP5 M1).
 - 2026-12-04: the seeded `providers.claude` line sets `permission: auto` (SP22).
+- 2026-12-04: the seed's `simple` and `standard` workflows are `[implement, review_code]`; `skill.max_lines: 150`, `skill.max_words: 1200` (SP22).

@@ -35,6 +35,7 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int | None]]:
     return calls
 
 
+@pytest.mark.usefixtures("planned_simple")
 def test_run_claims_a_ready_ticket(
     registered_repo: Path,
     store_paths: StorePaths,
@@ -63,6 +64,7 @@ def test_run_claims_a_ready_ticket(
     assert journal_events()[-1]["type"] == "ticket.claimed"
 
 
+@pytest.mark.usefixtures("planned_simple")
 def test_run_skips_with_reasons(
     registered_repo: Path,
     store_paths: StorePaths,
@@ -87,6 +89,7 @@ def test_run_skips_with_reasons(
     assert again.skipped == {"7b55e0c1": "already running"} and len(spawned) == 1
 
 
+@pytest.mark.usefixtures("planned_simple")
 def test_run_needs_a_usable_provider_and_no_sandbox(
     registered_repo: Path,
     store_paths: StorePaths,
@@ -167,8 +170,8 @@ def test_resuming_a_stalled_ticket_clears_its_plan_rounds(
 ) -> None:
     project = store_paths.project("payments-api")
     stalled = make_ticket(
-        importance="standard",
-        workflow="standard",
+        importance="critical",
+        workflow="critical",
         status="in_process/stalled",
         step="review_plan",
     )

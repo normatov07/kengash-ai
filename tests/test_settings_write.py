@@ -80,8 +80,7 @@ def test_a_workflow_is_replaced_whole_on_one_line(
     settings.set_values(store_paths, "app", {"workflows.standard": standard})
     assert sorted(changed(before, project_file.read_text())) == [
         "+   standard: {steps: [plan, implement], on_fail: {}}",
-        "-              on_fail: {review_plan: plan, review_code: implement}}",
-        "-   standard: {steps: [plan, review_plan, implement, review_code],",
+        "-   standard: {steps: [implement, review_code], on_fail: {review_code: implement}}",
     ]
     assert settings.load(store_paths, "app").workflows["standard"].steps == ["plan", "implement"]
 

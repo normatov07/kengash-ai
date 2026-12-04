@@ -141,8 +141,8 @@ class Tokens(_Section):
 
 
 class SkillCaps(_Section):
-    max_lines: int = Field(80, ge=1)
-    max_words: int = Field(400, ge=1)
+    max_lines: int = Field(150, ge=1)  # SP22: was 80
+    max_words: int = Field(1200, ge=1)  # SP22: was 400
 
 
 class Checks(_Section):

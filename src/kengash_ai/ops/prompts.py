@@ -25,7 +25,7 @@ from kengash_ai.ops import skills
 from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.redact import redact
 
-HANDOFF_LINES = 15
+HANDOFF_LINES = 40  # SP22: was 15, too thin for a plan the next session builds from
 INSTRUCTIONS = {
     "plan": "Write the implementation plan for this ticket: files, interfaces and tests. "
     "Do not edit files.",
@@ -46,6 +46,12 @@ KIND_RULES = {
     "review": "Read the changes with read-only git; fail only for real problems.",
 }
 REPLY = "Reply with JSON that matches the schema."
+# an implementer with no plan in its Handoff plans in its own session first (SP22 spec §3.4)
+PLAN_FIRST = (
+    "The Handoff holds no plan: read the code the Scope touches, then begin your handoff with "
+    "`Plan:` lines (files, interfaces with signatures, the test for each Acceptance line) "
+    "before you build."
+)
 PLAN_REVIEW = (
     "Review this plan against the user's Prompt and the code in this directory, read-only. "
     "Fail only for real gaps: a missed requirement, a wrong assumption, or a design that is "
@@ -303,6 +309,8 @@ def new_prompt(
         ("If you delegate", DELEGATION),
     ]
     told = INSTRUCTIONS.get(step, "") if instruction is None else instruction
+    if step == "implement" and not sections.get("Handoff", "").strip():
+        told = f"{told}\n{PLAN_FIRST}"
     lines = [head, told, *([feedback.sent_back] if feedback.sent_back else [])]
     return _join("\n".join(lines), blocks, REPLY)
 
@@ -525,7 +533,7 @@ def repair_prompt(problem: str) -> str:
 
 
 def handoff_text(handoff: str) -> str:
-    """The Handoff kengash keeps: redacted, at most 15 lines."""
+    """The Handoff kengash keeps: redacted, at most `HANDOFF_LINES` lines."""
     return "\n".join(redact(handoff).strip("\n").splitlines()[:HANDOFF_LINES])
 
 

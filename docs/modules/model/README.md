@@ -64,3 +64,4 @@ Pydantic schemas and error types that every other unit shares. No I/O and no imp
 - 2026-10-23: `WorkerRecord.job` names plan-review and compaction jobs (SP3 M4).
 - 2026-12-04: `ErrorKind` gains `model`: the CLI does not know the model it was given (SP22).
 - 2026-12-04: `ProviderOptions.permission` (auto | allowlist, default auto) and `StepRequest.permission` (SP22).
+- 2026-12-04: `SkillCaps` defaults are 150 lines and 1,200 words (SP22).
