@@ -20,9 +20,9 @@ Skills follow the Agent Skills specification (agentskills.io):
 
 | Limit | Value | Setting |
 |---|---|---|
-| Lines | 80 | `skill.max_lines` |
-| Words | 400 | `skill.max_words` |
-| Target | 200 words | — |
+| Lines | 150 | `skill.max_lines` |
+| Words | 1,200 | `skill.max_words` |
+| Target | 200 words for installed skills | — |
 
 An installed skill's name and description load into every session of every agent it is installed in; keep both short.
 
@@ -33,6 +33,19 @@ An installed skill's name and description load into every session of every agent
 - Give the shape of any output as a template.
 - References sit one level deep and are named by their trigger: "read `references/importance.md` when assigning importance".
 - Step 0 of every installed skill runs `kengash --version`. If it does not print `kengash-ai <version>`, the skill prints the install line and stops.
+
+## Writing
+
+From Anthropic's skill-authoring and prompting guides, Matt Pocock's skills and the SP22 review evidence (spec `2026-12-04-sp22-lean-pipeline-design.md` §3.6):
+
+- Add only what the model lacks: the defect classes reviews keep finding, the project's own contracts, exact commands.
+- Match the form to the failure: a required template slot for something agents omit (`Callers:`, `Authority:`), a positive recipe for the wrong shape, a prohibition only for a rule broken under pressure.
+- Say what to do and give the reason in a clause; one term per concept.
+- Plain emphasis: no CRITICAL, MUST or ALWAYS, which newer models over-apply.
+- Tests go through public interfaces with expected values from the authority, never recomputed by the code under test.
+- Reviewers verify each finding at its line before they report it; pre-existing, linter-caught and style issues are not findings.
+- A question is worded so "yes" accepts the recommendation; facts are looked up, not asked.
+- Micro-test wording before evals: 5 fresh tool-less samples per variant against the old text, on the cheapest model that runs the role.
 
 ## Invocation
 

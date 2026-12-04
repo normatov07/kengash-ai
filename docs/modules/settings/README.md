@@ -32,3 +32,4 @@ Resolve SETTINGS.md into a validated `Settings` model so agents never parse the 
 - 2026-10-24: a defaults save is refused when a registered project would no longer validate.
 - 2026-10-23: comment-preserving writes, `scope_keys`, `overrides` (SP5 M2).
 - 2026-10-22: layered load, validation with hints, dotted-key get (SP2 M2).
+- 2026-12-04: a layer's own `loop_ask_at_cap: false` reads as `loop_at_cap: park`, over the seed's value (SP22).

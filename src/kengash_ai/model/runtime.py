@@ -125,6 +125,7 @@ class TicketState(_Runtime):
     conflicts: list[str] = Field(default_factory=list)  # files holding markers (SP19 spec §3.1)
     conflict_turns: int = 0  # send-backs for a conflict so far
     auto_retries: int = 0  # times Auto mode restarted this ticket after a failure (SP21)
+    escalated: bool = False  # it took its one fresh retry at a cap or stall (SP22)
 
 
 class RelayIntent(_Runtime):

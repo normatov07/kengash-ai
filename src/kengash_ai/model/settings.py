@@ -141,8 +141,8 @@ class Tokens(_Section):
 
 
 class SkillCaps(_Section):
-    max_lines: int = Field(80, ge=1)
-    max_words: int = Field(400, ge=1)
+    max_lines: int = Field(150, ge=1)  # SP22: was 80
+    max_words: int = Field(1200, ge=1)  # SP22: was 400
 
 
 class Checks(_Section):
@@ -255,6 +255,8 @@ class Agent(_Section):
 class ProviderOptions(_Section):
     allow_api_key: bool = False
     user_config: bool = False
+    # auto: Claude Code's classifier approves routine commands in editing steps (SP22)
+    permission: Literal["auto", "allowlist"] = "auto"
 
 
 class CustomStep(_Section):
@@ -310,7 +312,9 @@ class Settings(_Section):
     project: ProjectCommands = Field(default_factory=ProjectCommands)
     loop_max: LoopMax = Field(default_factory=LoopMax)
     loop_grant: int = Field(2, ge=1)
-    loop_ask_at_cap: bool = True
+    # at a loop cap or stall: retry once fresh with the loop grant, then park (SP22 spec §3.5)
+    loop_at_cap: Literal["escalate", "ask", "park"] = "escalate"
+    loop_ask_at_cap: bool = True  # pre-SP22; read for one release: false means park
     loop_count_rejected_review: bool = True
     stall_repeat: int = Field(2, ge=1)
     loop_start: Literal["ask", "auto"] = "ask"  # auto: the loop starts once tickets are added
@@ -337,6 +341,14 @@ class Settings(_Section):
     routing: dict[str, str] = Field(default_factory=dict)  # importance → workflow
     status: StatusNames = Field(default_factory=StatusNames)
     merge: Merge = Field(default_factory=Merge)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _legacy_cap(cls, data: object) -> object:
+        """`loop_ask_at_cap: false` without `loop_at_cap` still parks (SP22)."""
+        if isinstance(data, dict) and data.get("loop_ask_at_cap") is False:
+            return {"loop_at_cap": "park", **data}
+        return data
 
     @model_validator(mode="after")
     def _custom_steps(self) -> Self:

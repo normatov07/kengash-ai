@@ -8,7 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, computed_fiel
 
 Profile = Literal["read_only", "edit_worktree"]
 OutputKind = Literal["work", "plan", "review", "compact", "harvest"]
-ErrorKind = Literal["auth", "rate_limit", "network", "timeout", "empty", "schema", "crash", "stuck"]
+# `model` (SP22): the CLI does not know the model it was given
+ErrorKind = Literal[
+    "auth", "rate_limit", "network", "timeout", "empty", "schema", "crash", "stuck", "model"
+]
 
 
 class _Step(BaseModel):
@@ -247,6 +250,7 @@ class StepRequest(_Step):
     allow_api_key: bool = False
     user_config: bool = False
     bypass: bool = False
+    permission: Literal["auto", "allowlist"] = "allowlist"  # editing steps' mode (SP22)
     prior_usage: Usage | None = None
     soft_s: int | None = None  # stop the call this far in and steer it; None: never (SP17)
     poll_max: int = 0  # polls of a background command with no edit between them

@@ -266,9 +266,9 @@ def test_own_instructions_are_written_and_capped(
     assert change.skill_file == str(store_paths.project("payments-api").root / OWN)
     assert skills.role_text(store_paths, "payments-api", "perf-reviewer") == text
     with pytest.raises(UserError, match=r"^instructions have \d+ lines; the cap is \d+$"):
-        edit(instructions="word\n" * 200)
+        edit(instructions="word\n" * 400)
     with pytest.raises(UserError, match=r"^instructions have \d+ words; the cap is \d+$"):
-        edit(instructions=" ".join(["word"] * 500))
+        edit(instructions=" ".join(["word"] * 2000))
     with pytest.raises(UserError, match=r"^instructions are empty$"):
         edit(instructions="  \n")
     assert skills.role_text(store_paths, "payments-api", "perf-reviewer") == text
@@ -412,7 +412,7 @@ def test_describe_lists_where_used(registered_repo: Path, store_paths: StorePath
         "plan",
     )
     assert planner.instructions == package_body("plan") and planner.model == "opus"
-    assert [use.workflow for use in planner.used_in] == ["simple", "standard", "critical"]
+    assert [use.workflow for use in planner.used_in] == ["critical"]  # SP22
     assert planner.does == agent_config.BUILTIN_DOES["planner"]
 
 
@@ -438,11 +438,12 @@ def test_a_review_step_before_implement_gets_no_default_edge(
         "spec-reviewer",
         kind="review",
         does=DOES,
-        workflows=["simple"],
+        workflows=["critical"],
         after="plan",
         project=None,
         by="x",
     )
-    flow = settings.load(store_paths).workflows["simple"]
-    assert flow.steps == ["plan", "spec_reviewer", "implement", "review_code"]
+    flow = settings.load(store_paths).workflows["critical"]
+    steps = ["plan", "spec_reviewer", "review_plan", "implement", "review_code", "security"]
+    assert flow.steps == steps
     assert "spec_reviewer" not in flow.on_fail

@@ -18,7 +18,7 @@ from kengash_ai import gitops, settings
 from kengash_ai.model import Doc, Plan, Ticket, TicketState
 from kengash_ai.ops import harvest, projects, skills, steps
 from kengash_ai.store import StorePaths, documents, runtime
-from kengash_ai.store.seed import ensure_store
+from kengash_ai.store.seed import ensure_store, package_default
 
 NOW = datetime(2026, 10, 22, 9, 41, tzinfo=UTC)
 FAKES = Path(__file__).parent / "fakes"
@@ -250,6 +250,37 @@ class Engine:
         return runtime.load_ticket_state(self.paths, self.ticket_id)
 
 
+SIMPLE_SP22 = "simple:   {steps: [implement, review_code], on_fail: {review_code: implement}}"
+SIMPLE_PLANNED = (
+    "simple:   {steps: [plan, implement, review_code], on_fail: {review_code: implement}}"
+)
+
+
+def keep_planner(store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The engine's ticket starts at a planner step: keep the pre-SP22 `simple` workflow in the
+    package seed and the store's defaults, so step-mechanics tests keep their planner. SP22's
+    own tests use the real seed."""
+    seed = package_default
+    text = seed("SETTINGS.md")
+    assert SIMPLE_SP22 in text
+    planned = text.replace(SIMPLE_SP22, SIMPLE_PLANNED)
+    monkeypatch.setattr(
+        settings, "package_default", lambda name: planned if name == "SETTINGS.md" else seed(name)
+    )
+    scopes = [store_paths.defaults / "SETTINGS.md", *store_paths.projects.glob("*/SETTINGS.md")]
+    for own in scopes:
+        text = own.read_text(encoding="utf-8")
+        own.write_text(text.replace(SIMPLE_SP22, SIMPLE_PLANNED), encoding="utf-8")
+
+
+@pytest.fixture
+def planned_simple(
+    registered_repo: Path, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`simple` with its pre-SP22 plan step, for tests about planner mechanics."""
+    keep_planner(store_paths, monkeypatch)
+
+
 @pytest.fixture
 def engine(
     registered_repo: Path,
@@ -258,6 +289,7 @@ def engine(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> Engine:
+    keep_planner(store_paths, monkeypatch)
     config = tmp_path / "gitconfig"
     config.write_text("[user]\n\tname = Dev\n\temail = dev@example.com\n", encoding="utf-8")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))

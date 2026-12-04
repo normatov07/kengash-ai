@@ -12,7 +12,7 @@ loop_max.simple: 3
 loop_max.standard: 4
 loop_max.critical: 6
 loop_grant: 2                 # loops added per approval
-loop_ask_at_cap: true         # false: park the ticket instead of asking
+loop_at_cap: escalate         # escalate | ask | park: at a loop cap or stall, retry once fresh, then park
 loop_count_rejected_review: true   # false: plan-review rejections count only toward plan.review_max
 stall_repeat: 2               # the same finding fails this many loops in a row → stalled
 loop_start: ask               # auto: start the loop as soon as tickets are added (Auto mode)
@@ -35,8 +35,8 @@ step_timeout_min: 30          # a step running longer is killed and retried once
 fallback_on_error: true
 
 # token discipline
-skill.max_lines: 80
-skill.max_words: 400
+skill.max_lines: 150
+skill.max_words: 1200
 memory.compact_at_lines: 200
 memory.compactor: claude/haiku   # provider/model that compacts MEMORY.md and harvests decisions
 memory.harvest: all              # all | plans (not chat) | off: record what the user settles
@@ -57,9 +57,11 @@ paths: {shared: ["*.g.dart", "*.freezed.dart", "*.generated.*"], max_overlap: 2}
 context.max_kib: 64
 
 # providers: allow_api_key keeps API-key variables in worker environments;
-# user_config lets workers load your own hooks, plugins and MCP servers
+# user_config lets workers load your own hooks, plugins and MCP servers;
+# permission: auto lets Claude Code's classifier approve routine commands in editing steps,
+# allowlist runs only the named checks
 providers:
-  claude:      {allow_api_key: false, user_config: false}
+  claude:      {allow_api_key: false, user_config: false, permission: auto}
   codex:       {allow_api_key: false, user_config: false}
   antigravity: {allow_api_key: false, user_config: false}
 
@@ -76,10 +78,10 @@ agents:
   doc-writer:        {on: false, cli: antigravity,   skill: sync-docs, fallback: [claude/sonnet]}
 
 # workflows: steps run in order; on_fail routes a failing verdict back and adds a loop
+# simple and standard tickets plan and build in one implementer session (SP22)
 workflows:
-  simple:   {steps: [plan, implement, review_code], on_fail: {review_code: implement}}
-  standard: {steps: [plan, review_plan, implement, review_code],
-             on_fail: {review_plan: plan, review_code: implement}}
+  simple:   {steps: [implement, review_code], on_fail: {review_code: implement}}
+  standard: {steps: [implement, review_code], on_fail: {review_code: implement}}
   critical: {steps: [plan, review_plan, implement, review_code, security],
              on_fail: {review_plan: plan, review_code: implement, security: implement}}
 

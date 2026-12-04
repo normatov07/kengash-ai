@@ -30,6 +30,14 @@ function hidden(key, value) {
   return html`<input type="hidden" data-key="${key}" data-kind="text" data-initial="${value}" value="${value}">`;
 }
 
+// What a ticket does at its loop limit or a stall (SP22 spec §3.5)
+const AT_CAP = [["escalate", "Retry once fresh, then park"], ["ask", "Ask me"], ["park", "Park it"]];
+
+function atCap(v, on) {
+  const value = pick(v, "loop_at_cap") ?? "escalate";
+  return html`<div class="field ${on("loop_at_cap") ? "set" : ""}"><label for="f-loop_at_cap">AT THE LIMIT</label><select id="f-loop_at_cap" class="select full" data-key="loop_at_cap" data-kind="text" data-initial="${value}">${AT_CAP.map(([key, label]) => html`<option value="${key}" ${key === value ? "selected" : ""}>${label}</option>`)}</select></div>`;
+}
+
 function planning(data, on) {
   const v = data.values;
   const reviewer = pick(v, "plan.reviewer") ?? "different-provider";
@@ -202,8 +210,8 @@ export function view(data, app) {
       <div class="settings-form">
         <section class="panel"><div class="panel-body">
           <h2 class="section-title">Loop limits</h2><p class="section-note">How many times a ticket may go round before it needs you</p>
-          <div class="fields">${num("loop_max.simple", "SIMPLE", { min: 1 })}${num("loop_max.standard", "STANDARD", { min: 1 })}${num("loop_max.critical", "CRITICAL", { min: 1 })}${num("loop_grant", "GRANT ON ASK", { min: 1 })}</div>
-          <div class="checks">${box("loop_ask_at_cap", "Ask me when a ticket hits its cap (off: park it instead)")}${box("loop_count_rejected_review", "Count a rejected plan review as a full loop")}</div>
+          <div class="fields">${num("loop_max.simple", "SIMPLE", { min: 1 })}${num("loop_max.standard", "STANDARD", { min: 1 })}${num("loop_max.critical", "CRITICAL", { min: 1 })}${num("loop_grant", "GRANT ON ASK", { min: 1 })}${atCap(v, on)}</div>
+          <div class="checks">${box("loop_count_rejected_review", "Count a rejected plan review as a full loop")}</div>
         </div></section>
         <section class="panel"><div class="panel-body">
           <h2 class="section-title">Token discipline</h2><p class="section-note">Caps checked when a skill or memory file is written, so reads stay cheap</p>

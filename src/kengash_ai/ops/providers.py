@@ -9,7 +9,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kengash_ai import adapters, settings
-from kengash_ai.model import PROVIDERS, ProviderStatus, Settings, UserError, split_cli
+from kengash_ai.model import (
+    PROVIDERS,
+    KengashError,
+    ProviderStatus,
+    Settings,
+    UserError,
+    split_cli,
+)
 from kengash_ai.store import runtime
 from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.registry import load_registry
@@ -130,6 +137,19 @@ def trust_notice(paths: StorePaths, slug: str, repo: Path) -> str | None:
     trust.seen[slug] = digest
     runtime.save_trust(paths, trust)
     return f"repo ships {' and '.join(found)}; workers run them without a trust prompt"
+
+
+def statuses(paths: StorePaths) -> dict[str, ProviderStatus]:
+    """Each provider any scope's agents name, detected once (SP22 spec §3.2)."""
+    names: set[str] = set()
+    registry = load_registry(paths)
+    for scope in [None, *sorted(registry.projects)]:
+        try:
+            resolved = settings.load(paths, scope)
+        except (KengashError, UserError):  # broken settings are reported elsewhere
+            continue
+        names |= {name for use in _uses(resolved) for name in use.chain}
+    return {name: _detect(paths, name) for name in sorted(names) if name in PROVIDERS}
 
 
 def _uses(scope: Settings) -> list[_Use]:

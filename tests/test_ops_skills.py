@@ -127,13 +127,13 @@ def test_lint_names_each_problem(tmp_path: Path, old: str, new: str, message: st
 
 def test_lint_checks_names_sizes_and_references(tmp_path: Path) -> None:
     description = "Use when " + "x" * 500
-    long = GOOD.replace("Use when the user asks for a good skill.", description) + "word\n" * 80
+    long = GOOD.replace("Use when the user asks for a good skill.", description) + "word\n" * 150
     path = skill(tmp_path, "Bad_Name", long.replace("name: good-skill", "name: Bad_Name"))
     (path.parent / "references" / "nested").mkdir(parents=True)
     assert problems(path) == [
         "name must be lowercase words joined by single hyphens, at most 64 characters",
         f"description has {len(description)} characters; the cap is 500",
-        f"{len(long.splitlines())} lines; the cap is 80",
+        f"{len(long.splitlines())} lines; the cap is 150",
         "references/rubric.md is missing",
         "references/ must not hold folders",
     ]

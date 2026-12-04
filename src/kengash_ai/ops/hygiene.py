@@ -2,20 +2,27 @@
 runs them, and settings still at an old package default; `init` and `doctor` use it."""
 
 import json
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from kengash_ai import settings
-from kengash_ai.model import KengashError, Settings, UserError
+from kengash_ai.adapters.claude import Claude
+from kengash_ai.model import KengashError, ProviderStatus, Settings, UserError, split_cli
 from kengash_ai.ops import configure
 from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.registry import load_registry
+from kengash_ai.workflow import PLANNING
 
 BY = "kengash"
 CHECKED = ("standard", "critical")  # the workflows a detected project gets `run_tests` in
 NEW_TOKEN_CAP = 3_000_000
 OLD_TOKEN_CAPS = (250_000, 1_000_000)
+# SP22: skills got room for checklists and examples; seeded workflows lost their own plan step
+OLD_SKILL_CAPS = {"max_lines": (80, 150), "max_words": (400, 1200)}
+ONE_SESSION = ("simple", "standard")
 FALLBACK = ["claude/sonnet"]
 
 
@@ -135,6 +142,12 @@ def old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
         found.append("tokens.per_ticket_max")
     if "fallback_on_rate_limit" in own:
         found.append("fallback_on_rate_limit")
+    if "loop_ask_at_cap" in own:
+        found.append("loop_ask_at_cap")
+    skill = own.get("skill") or {}
+    found += [f"skill.{k}" for k, (old, _) in OLD_SKILL_CAPS.items() if skill.get(k) == old]
+    flows = own.get("workflows") or {}
+    found += [f"workflows.{name}" for name in ONE_SESSION if _plans_first(flows.get(name))]
     writer = (own.get("agents") or {}).get("doc-writer")
     if not isinstance(writer, dict):
         return found
@@ -142,6 +155,33 @@ def old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
     if seeded and "fallback" not in writer:
         found.append("agents.doc-writer.fallback")  # the old seed line, not a user's agent
     return found
+
+
+def _stale(name: str, key: str, hint: str) -> str:
+    """Doctor's line for one old default; a workflow line says what `--fix` drops."""
+    if key.startswith("workflows."):
+        flow = key.removeprefix("workflows.")
+        drops = "drops plan and review_plan; the implementer plans"
+        return f"{name}: workflow {flow} still plans in its own step; {hint} ({drops})"
+    return f"{name} still has the old default {key}; {hint}"
+
+
+def _plans_first(flow: object) -> bool:
+    """The pre-SP22 seed shape: `simple` or `standard` opening with its own plan step."""
+    steps = flow.get("steps") if isinstance(flow, dict) else None
+    if not isinstance(steps, list):
+        return False
+    return steps[:2] == ["plan", "implement"] or steps[:3] == ["plan", "review_plan", "implement"]
+
+
+def _one_session(flow: dict[str, Any]) -> dict[str, Any]:
+    """The workflow without its plan steps, nor the routes into or out of them."""
+    on_fail = flow.get("on_fail") or {}
+    return {
+        **flow,
+        "steps": [step for step in flow["steps"] if step not in PLANNING],
+        "on_fail": {k: v for k, v in on_fail.items() if k not in PLANNING and v not in PLANNING},
+    }
 
 
 def fix_old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
@@ -153,14 +193,25 @@ def fix_old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
             changes[key] = NEW_TOKEN_CAP
         elif key == "fallback_on_rate_limit":
             changes["fallback_on_error"] = bool(own["fallback_on_rate_limit"])
+        elif key == "loop_ask_at_cap":  # SP22: ask became escalate, its off became park
+            if "loop_at_cap" not in own:
+                changes["loop_at_cap"] = "escalate" if own[key] is not False else "park"
+            changes[key] = None
+        elif key.startswith("skill."):
+            changes[key] = OLD_SKILL_CAPS[key.removeprefix("skill.")][1]
+        elif key.startswith("workflows."):
+            changes[key] = _one_session(own["workflows"][key.removeprefix("workflows.")])
         else:
             changes[key] = FALLBACK
     return configure.save_settings(changes, project=slug, by=BY).keys if changes else []
 
 
-def checks(paths: StorePaths, *, fix: bool) -> list[Note]:
+def checks(
+    paths: StorePaths, *, fix: bool, statuses: Mapping[str, ProviderStatus] | None = None
+) -> list[Note]:
     """Doctor's lines: projects without a test command or a checks step, old defaults,
-    switched-on agents without a fallback (information)."""
+    switched-on agents without a fallback (information), and, given the providers' states,
+    models a CLI does not take (SP22)."""
     notes: list[Note] = []
     registry = load_registry(paths)
     for scope in [None, *sorted(registry.projects)]:
@@ -171,13 +222,101 @@ def checks(paths: StorePaths, *, fix: bool) -> list[Note]:
             notes += [Note(f"{name}: {key} updated", scope, fixed=True) for key in stale]
         else:
             hint = "run: kengash doctor --fix"
-            notes += [
-                Note(f"{name} still has the old default {key}; {hint}", scope) for key in stale
-            ]
+            notes += [Note(_stale(name, key, hint), scope) for key in stale]
     for slug, entry in sorted(registry.projects.items()):
         notes += _project(paths, slug, entry.path, fix)
     notes += _fallbacks(paths, registry.projects)
+    if statuses is not None:
+        notes += model_notes(paths, statuses)
+        notes += _auto_mode(paths, statuses)
     return notes
+
+
+def _auto_mode(paths: StorePaths, statuses: Mapping[str, ProviderStatus]) -> list[Note]:
+    """At most one auto-mode warning: the first scope that asks for it is enough."""
+    claude = statuses.get("claude")
+    if claude is None or not claude.installed:
+        return []
+    for scope in [None, *sorted(load_registry(paths).projects)]:
+        try:
+            resolved = settings.load(paths, scope)
+        except (KengashError, UserError):
+            continue
+        note = auto_mode_note(claude, resolved.provider("claude").permission)
+        if note is not None:
+            return [note]
+    return []
+
+
+AUTO_MIN_VERSION = (2, 1, 283)  # the first Claude Code whose `-p` takes `--permission-mode auto`
+_VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+
+def auto_mode_note(status: ProviderStatus, permission: str) -> Note | None:
+    """A warning when editing steps ask for auto mode from a Claude Code too old for it."""
+    found = _VERSION.search(status.version or "")
+    if permission != "auto" or found is None:
+        return None
+    version = tuple(int(part) for part in found.groups())
+    if version >= AUTO_MIN_VERSION:
+        return None
+    need = ".".join(map(str, AUTO_MIN_VERSION))
+    return Note(
+        f"Claude Code {found.group(0)} is older than {need}, which auto mode needs: install "
+        "a newer Claude Code, or switch providers.claude.permission to allowlist"
+    )
+
+
+CLAUDE_ID = re.compile(r"^claude-[a-z0-9.-]+$")  # a full model id, which `--model` also takes
+CLAUDE_MORE = ("opusplan", "default")  # aliases beyond Claude.MODELS; any takes a `[1m]` suffix
+
+
+def model_notes(paths: StorePaths, statuses: Mapping[str, ProviderStatus]) -> list[Note]:
+    """One warning per model a switched-on agent names in `cli`, `fallback`, `escalate` or
+    `by_importance` that its CLI does not take (SP22 spec §3.2). Claude takes its aliases
+    and full ids; a CLI with a live list must list the model; an empty list proves nothing.
+    A project names only what its own settings add."""
+    notes: list[Note] = []
+    seen: set[tuple[str, str, str]] = set()
+    for scope in [None, *sorted(load_registry(paths).projects)]:
+        try:
+            resolved = settings.load(paths, scope)
+        except (KengashError, UserError):
+            continue
+        for role, agent in sorted(resolved.agents.items()):
+            if not agent.on:
+                continue
+            named = [
+                ("cli", agent.cli),
+                *(("fallback", cli) for cli in agent.fallback),
+                *(("escalate", cli) for cli in agent.escalate),
+                *((f"by_importance.{k}", cli) for k, cli in sorted(agent.by_importance.items())),
+            ]
+            for field, cli in named:
+                if (role, field, cli) in seen:
+                    continue
+                seen.add((role, field, cli))
+                problem = _unknown_model(cli, statuses)
+                if problem:
+                    message = f"{scope or 'defaults'}: {role} {field} {cli}: {problem}"
+                    notes.append(Note(message, scope))
+    return notes
+
+
+def _unknown_model(cli: str, statuses: Mapping[str, ProviderStatus]) -> str | None:
+    provider, model = split_cli(cli)
+    if model is None:
+        return None  # the CLI's default model
+    if provider == "claude":
+        base = model.removesuffix("[1m]")
+        if base in (*Claude.MODELS, *CLAUDE_MORE) or CLAUDE_ID.match(base):
+            return None
+        return f"claude does not know this model (it takes {', '.join(Claude.MODELS)} or a full id)"
+    status = statuses.get(provider)
+    if status is None or not status.live_models or not status.models or model in status.models:
+        return None
+    listed = ", ".join(status.models[:4])
+    return f"{provider} does not list this model (it lists {listed})"
 
 
 def _project(paths: StorePaths, slug: str, repo: Path, fix: bool) -> list[Note]:

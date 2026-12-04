@@ -297,7 +297,7 @@ def doctor(
     clash = providers.cli_clash()
     if clash is not None:
         problems.append(Problem(clash, warning=True))
-    checked = hygiene.checks(paths, fix=fix)  # each message names its scope
+    checked = hygiene.checks(paths, fix=fix, statuses=providers.statuses(paths))  # names its scope
     problems += [Problem(n.message, None, n.fixed, n.warning) for n in checked if not n.info]
     notes = [Problem(n.message, None, n.fixed, False) for n in checked if n.info]
     return DoctorReport(len(registry.projects), problems, notes)

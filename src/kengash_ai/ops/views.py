@@ -311,7 +311,7 @@ class WorkflowsView:
     effective: dict[str, list[str]] = field(default_factory=dict)
     warnings: dict[str, str] = field(default_factory=dict)
     loop_max: dict[str, int] = field(default_factory=dict)
-    loop_ask_at_cap: bool = True
+    loop_at_cap: str = "escalate"  # escalate | ask | park (SP22)
     agents: dict[str, str] = field(default_factory=dict)
     skills: dict[str, str] = field(default_factory=dict)
     off: list[str] = field(default_factory=list)  # roles switched off: their steps are skipped
@@ -389,6 +389,7 @@ class TicketView:
     chain: list[ChainStep] = field(default_factory=list)
     attach: str = ""
     grant: int = 2  # loops one approval adds (`loop_grant`)
+    parked_at_cap: bool = False  # parked by Auto mode at a loop cap, not by the user (SP22)
     running: progress_ops.Progress | None = None  # SP12: the worker busy with it, if any
     in_progress: list[str] = field(default_factory=list)  # uncommitted worktree files
 
@@ -829,7 +830,7 @@ def workflows_view(paths: StorePaths | None = None, *, project: str | None) -> W
         if off:
             found.warnings[name] = f"{off} is blocking but switched off; tickets will stop there"
     found.loop_max = resolved.loop_max.model_dump()
-    found.loop_ask_at_cap = resolved.loop_ask_at_cap
+    found.loop_at_cap = resolved.loop_at_cap
     found.agents = {role: agent.cli for role, agent in resolved.agents.items()}
     found.skills = {role: agent.skill for role, agent in resolved.agents.items()}
     found.off = [role for role, agent in resolved.agents.items() if not agent.on]
@@ -904,6 +905,10 @@ def ticket_view(
     if ticket.folder is Folder.in_process and worktree.is_dir():
         found.in_progress = gitops.changed_files(worktree)
     found.grant = _grant(paths, slug)
+    found.parked_at_cap = (
+        ticket.status == workflow.PARKED
+        and runtime.load_ticket_state(paths, ticket.id).approval == "loop_cap"
+    )
     return found
 
 
@@ -1177,6 +1182,8 @@ STATUS_EVENTS = frozenset(
         "ticket.stopped",
         "ticket.waiting",  # a job waits for another ticket's paths (SP16)
         "ticket.merging",  # every step passed; kengash merges (SP16)
+        "ticket.escalated",  # one fresh retry with more loops at a cap (SP22)
+        "ticket.parked",  # parked at a cap after that retry (SP22)
     }
 )
 

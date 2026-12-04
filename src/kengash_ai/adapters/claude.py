@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from kengash_ai.adapters import stream
 from kengash_ai.adapters.base import (
+    MODEL_ERROR,
     CliProvider,
     checked,
     classify,
@@ -34,6 +35,14 @@ READ_TOOLS = (
 ISOLATION = ("--setting-sources", "project,local", "--strict-mcp-config")
 _RESET = re.compile(r"\|(\d{10})\b")
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+# what the auto-mode classifier is told about an editing step's workspace (SP22 spec §3.3)
+AUTO_ENVIRONMENT = (
+    "This ticket's git worktree is {cwd}, on the ticket's own branch. Routine there: editing "
+    "its files; running the project's own scripts, tests and linters; and git that reads "
+    "(status, diff, log, show), stages, commits, or merges another branch into the current one. "
+    "Not routine: switching branches, reset, rebase, stash, deleting a branch, or any push, "
+    "since they can drop this ticket's earlier work."
+)
 POLL_TOOLS = ("BashOutput", "TaskOutput", "Monitor")
 
 
@@ -170,6 +179,18 @@ def _profile(req: StepRequest) -> list[str]:
         return ["--permission-mode", "dontAsk", "--allowedTools", *READ_TOOLS]
     named = (req.test_cmd, req.lint_cmd, *req.commands)
     commands = [f"Bash({cmd}:*)" for cmd in named if cmd.strip()]
+    if req.permission == "auto":  # narrow allow rules still skip the classifier
+        environment = ["$defaults", AUTO_ENVIRONMENT.format(cwd=req.cwd)]
+        settings = json.dumps({"autoMode": {"environment": environment}})
+        return [
+            "--permission-mode",
+            "auto",
+            "--settings",
+            settings,
+            "--allowedTools",
+            *READ_TOOLS,
+            *commands,
+        ]
     return [
         "--permission-mode",
         "acceptEdits",
@@ -194,6 +215,8 @@ def _usage(data: dict[str, Any]) -> Usage:
 
 
 def _error_kind(status: object, text: str) -> ErrorKind:
+    if MODEL_ERROR.search(text):  # claude answers 404 for a model it does not know (SP22)
+        return "model"
     if status in (401, 403):
         return "auth"
     if status == 429:

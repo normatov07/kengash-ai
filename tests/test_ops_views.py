@@ -111,7 +111,7 @@ def test_the_board_puts_cards_in_their_columns(seeded: StorePaths) -> None:
     board = views.board(seeded, project=None)
     keys = [column.key for column in board.columns]
     assert keys == ["in_queue", "plan", "implement", "review_code", "security", "done"]
-    assert board.steps == {"simple": 3, "standard": 4, "critical": 5}
+    assert board.steps == {"simple": 2, "standard": 2, "critical": 5}
     columns = {c.key: c for c in board.columns}
     assert [card.id for card in columns["in_queue"].cards] == ["aaaaaaa1", "aaaaaaa2"]
     assert [card.id for card in columns["implement"].cards] == ["aaaaaaa3"]
@@ -302,7 +302,7 @@ def test_workflows_show_the_steps_that_would_run(
     found = views.workflows_view(store_paths, project="payments-api")
     assert found.names == ["simple", "standard", "critical"]
     assert found.workflows["simple"].on_fail == {"review_code": "implement"}
-    assert found.effective["simple"] == ["plan", "implement"]
+    assert found.effective["simple"] == ["implement"]
     assert found.loop_max == {"simple": 3, "standard": 4, "critical": 6}
     assert found.agents["planner"] == "claude/opus" and "approve" in found.library
     assert found.set_here == ["agents.code-reviewer.on"]

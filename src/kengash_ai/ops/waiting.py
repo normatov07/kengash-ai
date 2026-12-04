@@ -30,6 +30,7 @@ WAIT_TYPES = (
     "ticket.failed",
     "ticket.awaiting_merge",
     "ticket.merged",
+    "ticket.parked",  # parked at its loop cap after a fresh retry (SP22)
     "plan.reviewed",
 )
 NOT_RUNNING = (*GATES, "paused")

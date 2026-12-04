@@ -151,15 +151,10 @@ def test_a_check_after_review_without_a_route_is_named_and_fixed(
     assert not [m for m in messages if "hotfix" in m]  # routed and in place: fine
     projects.doctor(fix=True)
     flows = settings.load(store_paths, slug).workflows
-    assert flows["simple"].steps == ["plan", "implement", "run_tests", "review_code"]
+    # --fix also drops the old seeded plan steps of simple and standard (SP22)
+    assert flows["simple"].steps == ["implement", "run_tests", "review_code"]
     assert flows["simple"].on_fail == {"review_code": "implement", "run_tests": "implement"}
-    assert flows["standard"].steps == [
-        "plan",
-        "review_plan",
-        "implement",
-        "run_tests",
-        "review_code",
-    ]
+    assert flows["standard"].steps == ["implement", "run_tests", "review_code"]
     assert flows["hotfix"].steps == ["implement", "run_tests"]
     assert not [p for p in projects.doctor().problems if "workflow" in p.message]
 

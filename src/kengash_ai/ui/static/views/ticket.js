@@ -106,6 +106,7 @@ function statusPill(meta) {
 function gateAction(meta, data) {
   const sub = meta.status.split("/")[1];
   if (sub === "needs_approval") return html`<button class="btn accent big" type="button" data-act="approve">${meta.loop >= meta.loop_max ? `Grant +${data.grant} loops` : "Approve"}</button>`;
+  if (meta.status === "in_queue/parked" && data.parked_at_cap) return html`<button class="btn accent big" type="button" data-act="approve">Grant +${data.grant} loops</button>`;
   if (sub === "awaiting_merge") return html`<button class="btn accent big" type="button" data-act="merge">Merge</button>`;
   if (["stalled", "failed"].includes(sub) || meta.status === "in_queue/ready") return html`<button class="btn accent big" type="button" data-act="run">${meta.status === "in_queue/ready" ? "Run" : "Run again"}</button>`;
   return "";

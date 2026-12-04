@@ -2,6 +2,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from kengash_ai.model import Claims, Doc, SlotEntry, SlotTable, Ticket
 from kengash_ai.ops import projects, queue
 from kengash_ai.store import StorePaths, documents, runtime
@@ -18,6 +20,7 @@ def add_web_project(tmp_path: Path, run_git: Callable[..., str]) -> None:
     projects.init_project(path)
 
 
+@pytest.mark.usefixtures("planned_simple")
 def test_projects_take_turns(
     store_paths: StorePaths,
     registered_repo: Path,

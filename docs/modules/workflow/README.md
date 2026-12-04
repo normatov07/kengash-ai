@@ -34,3 +34,5 @@ Decide what a ticket does next (SP3 spec §6): which steps its workflow runs, wh
 - 2026-10-26: the package is `kengash_ai` (the app is Kengash AI, distributed as `kengash-ai`; SP7 spec decision 16).
 - 2026-10-26: steps are looked up through `Settings.role_of`/`kind_of`; custom review steps keep stall streaks (SP6).
 - 2026-10-22: effective steps, caps, stalls, approvals, fingerprints (SP3 M1).
+- 2026-12-04: `_at_cap` routes caps, stalls and spent plan-review rounds by `loop_at_cap`: escalate gives one `Run(..., fresh=True)` with `loop_grant` more loops, then parks with `approval: loop_cap`; `Progress.escalated`, `Run.fresh` (SP22).
+- 2026-12-04: `before` starts a ticket left at a dropped `plan`/`review_plan` step at its workflow's first step; `PLANNING` names those steps (SP22 review).

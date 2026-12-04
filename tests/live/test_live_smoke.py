@@ -17,14 +17,14 @@ from typer.testing import CliRunner
 
 from kengash_ai import adapters
 from kengash_ai.cli import app
-from kengash_ai.model import Doc, Plan, Ticket
+from kengash_ai.model import Doc, Plan, StepRequest, Ticket
 from kengash_ai.ops import evals, projects, records
 from kengash_ai.store import StorePaths, runtime
 
 pytestmark = [pytest.mark.live, pytest.mark.timeout(0)]  # real CLIs take minutes
 runner = CliRunner()
 PROVIDERS = ("claude", "codex", "antigravity")
-CHEAPEST = {"claude": "haiku", "codex": None, "antigravity": "gemini-3.8-flash-low"}
+CHEAPEST = {"claude": "haiku", "codex": None, "antigravity": "gemini-4-hydrogen-low"}
 ROLES = {
     "planner": "plan",
     "plan-reviewer": "review-plan",
@@ -164,7 +164,8 @@ def test_a_ticket_runs_end_to_end(scratch: Path, store_paths: StorePaths, provid
     assert added.exit_code == 0, added.output
     ticket_id = added.stdout.split(": ")[1].split()[0]
     started = runner.invoke(app, ["run", ticket_id])
-    assert started.stdout.startswith(f"started {ticket_id} plan→{provider}"), started.output
+    # SP22: a simple ticket plans and builds in one implementer session
+    assert started.stdout.startswith(f"started {ticket_id} implement→{provider}"), started.output
     waited = runner.invoke(app, ["wait", "--timeout", "1800"])
     doc = ticket(store_paths, ticket_id)
     log = (store_paths.logs / f"{ticket_id}.log").read_text(encoding="utf-8")[-3000:]
@@ -182,13 +183,13 @@ def test_a_ticket_runs_end_to_end(scratch: Path, store_paths: StorePaths, provid
     assert check.stdout == "5\n", check.stderr
     found = git(scratch, "log", "--format=%H", f"--grep=Kengash-Ticket: {doc.meta.uuid}", "main")
     assert found.strip()
-    assert {"planner", "implementer", "code-reviewer"} <= set(doc.meta.sessions)
+    assert {"implementer", "code-reviewer"} <= set(doc.meta.sessions)
     # SP12: the workers streamed, so `kengash logs` shows what they read and edited
     assert list(store_paths.logs.glob(f"{ticket_id}-*.ts"))
     activity = runner.invoke(app, ["logs", ticket_id]).stdout
     assert re.search(r"^\d\d:\d\d:\d\d (read|edit) ", activity, re.M), activity
     ends = [e for e in journal(store_paths) if e["type"] == "step.end"]
-    assert len(ends) >= 3
+    assert len(ends) >= 2
     for end in ends:
         tokens = end["tokens"]
         assert isinstance(tokens, dict) and tokens["in"] + tokens["out"] > 0, end
@@ -249,3 +250,43 @@ def test_a_conductor_keeps_one_lease_pid(
         if '"loop.' in text
     ]
     assert len(loops) == 1 and '"loop.started"' in loops[0]  # one claim, no second lease
+
+
+def test_claude_auto_mode_runs_project_scripts(tmp_path: Path) -> None:
+    """SP22 spec §3.3: an editing step in auto mode runs the project's own script and a local
+    merge, which the old allowlist refused."""
+    claude = adapters.get("claude", runtime=tmp_path / "runtime")
+    if not claude.detect().usable:
+        pytest.skip("claude is not usable")
+    repo = tmp_path / "game"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "tools").mkdir()
+    script = "from pathlib import Path\nPath('ran.txt').write_text('ran')\n"
+    (repo / "tools" / "x.py").write_text(script, encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "init")
+    git(repo, "checkout", "-q", "-b", "side")
+    (repo / "side.txt").write_text("side\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "side work")
+    git(repo, "checkout", "-q", "main")
+    model = os.environ.get("KENGASH_LIVE_CLAUDE_MODEL", "sonnet")
+    request = StepRequest(
+        role="implementer",
+        cwd=repo,
+        prompt=(
+            "Run `python3 tools/x.py`, then `git merge --no-edit side`, in this repository. "
+            "Reply with a one-line summary."
+        ),
+        output="work",
+        profile="edit_worktree",
+        permission="auto",
+        timeout_s=600,
+        log=tmp_path / "auto.log",
+        model=model,
+    )
+    result = claude.run(request)
+    log = (tmp_path / "auto.log").read_text(encoding="utf-8", errors="replace")[-2000:]
+    assert (repo / "ran.txt").is_file(), f"{result.error}: {result.detail}\n{log}"
+    assert "side work" in git(repo, "log", "--format=%s"), log

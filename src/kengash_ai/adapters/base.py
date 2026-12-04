@@ -35,6 +35,11 @@ _AUTH = re.compile(
 _RATE = re.compile(
     r"(?i)usage limit|rate limit|limit reached|too many requests|quota|resource_exhausted|\b429\b"
 )
+# a model the CLI does not know (SP22 spec §3.2): the fallback chain moves past it
+MODEL_ERROR = re.compile(
+    r"(?i)not recognized as a known model|issue with the selected model|unknown model"
+    r"|invalid model|model\b.{0,40}\b(not found|does not exist)"
+)
 # transient transport failures (SP12 spec §3.3): resumed once, then the fallback
 _NETWORK = re.compile(
     r"(?i)connection reset|connection refused|broken pipe|econnreset|\bEOF\b|tls handshake"
@@ -65,7 +70,9 @@ def positional(text: str) -> str:
 
 
 def classify(text: str) -> ErrorKind:
-    """An error message's kind: `auth`, `rate_limit`, `network`, else `crash`."""
+    """An error message's kind: `model`, `auth`, `rate_limit`, `network`, else `crash`."""
+    if MODEL_ERROR.search(text):
+        return "model"
     if _AUTH.search(text):
         return "auth"
     if _RATE.search(text):
