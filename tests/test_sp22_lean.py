@@ -1,6 +1,7 @@
 """Lean pipeline: lead time, model checks, auto mode, one-session builds, escalation (SP22)."""
 
 import json
+import re
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from test_workflow import progress as wf_progress
 from test_workflow import settings as wf_settings
 from typer.testing import CliRunner
 
+import kengash_ai
 from kengash_ai import journal, settings, workflow
 from kengash_ai.adapters import base
 from kengash_ai.adapters.claude import Claude
@@ -488,3 +490,54 @@ def test_a_park_at_the_cap_notifies() -> None:
     )
     argv = notify.argv(event, platform="linux", which=lambda name: f"/usr/bin/{name}")
     assert argv is not None and "kengash approve 7b55e0c1 --loops 2" in argv[-1]
+
+
+# --- §3.6 skills rewritten from the review evidence ---
+
+ROLES = Path(kengash_ai.__file__).parent / "roles"
+SKILLS = Path(__file__).parents[1] / "skills"
+
+
+def role(name: str) -> str:
+    return (ROLES / name / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_the_implementer_handoff_has_its_slots() -> None:
+    text = role("implement")
+    block = text[text.index("```\nPlan:") :]
+    slots = ["Plan:", "Changed:", "Callers:", "Checked:", "Left:"]
+    assert [block.index(slot) for slot in slots] == sorted(block.index(slot) for slot in slots)
+    assert "at most 40 lines" in text
+    assert "authority" in text.lower()
+
+
+def test_the_planner_handoff_has_its_slots() -> None:
+    text = role("plan")
+    slots = ["Authority:", "Files:", "Interfaces:", "Callers:", "Tests:", "Risks:"]
+    found = [text.index(slot) for slot in slots]
+    assert found == sorted(found)
+    assert "`new`" in text
+
+
+def test_reviewers_verify_findings_and_read_repo_rules() -> None:
+    code = role("review-code")
+    assert "AGENTS.md" in code and "CLAUDE.md" in code
+    assert "open" in code.lower() and "line" in code
+    assert "pre-existing" in code.lower()
+    plan = role("review-plan")
+    assert "by construction" in plan and "`new`" in plan and "caller" in plan.lower()
+
+
+def test_skills_soften_emphasis() -> None:
+    paths = [*ROLES.glob("*/SKILL.md"), *SKILLS.glob("*/SKILL.md")]
+    assert len(paths) >= 10
+    for path in paths:
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"\b(CRITICAL|MUST|NEVER EVER|ALWAYS)\b", text), path
+
+
+def test_grill_and_ticket_carry_the_new_rules() -> None:
+    grill = (SKILLS / "grill" / "SKILL.md").read_text(encoding="utf-8")
+    assert '"yes"' in grill
+    ticket = (SKILLS / "ticket" / "SKILL.md").read_text(encoding="utf-8")
+    assert "prefactor" in ticket.lower()

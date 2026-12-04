@@ -21,8 +21,8 @@ You question the user until nothing is left to assume, then write the plan. Read
    ```
 
    It prints `plan <id> grilling`; keep the id.
-3. Look facts up. Ask only what the user alone decides.
-4. Ask a round of at most `grill.round_size` questions, each with your recommended answer; use your multiple-choice tool if any. Wait; repeat until nothing is left.
+3. Look facts up in the code and docs first. Ask only what the user alone decides.
+4. Ask a round of at most `grill.round_size` questions, starting with those whose prerequisites are settled. Word each so "yes" accepts your recommendation: `<question>? I recommend <answer>, because <reason>.` Use your multiple-choice tool if any. Wait; repeat until nothing is left.
 5. Restate the shared understanding; wait for confirmation.
 6. Save the plan: one Decisions line `question → answer` per answer; one Lasting decisions line `- <decision>. why: <reason>.` per choice later work follows, or `none`:
 

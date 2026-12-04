@@ -31,3 +31,4 @@ Role skills, data only (system spec §8.2; SP4 spec decision 3): the instruction
 - 2026-10-26: the package is `kengash_ai` (the app is Kengash AI, distributed as `kengash-ai`; SP7 spec decision 16).
 - 2026-10-23: the seven role skills (SP4 M1).
 - 2026-12-04: `implement` plans first when the Handoff holds no plan, and its handoff opens with `Plan:` lines, at most 40 lines (SP22).
+- 2026-12-04: `implement`, `plan`, `review-code` and `review-plan` rewritten from the review evidence: authority file, tests with independent expected values, callers found and listed (`Callers:` slot), reviewers on two axes (Acceptance and the repo's `AGENTS.md`/`CLAUDE.md`) who verify each finding at its line, planned tests checked to pass by construction (SP22 spec §3.6).
