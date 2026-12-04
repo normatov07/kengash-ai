@@ -70,7 +70,7 @@ MERGING_EVENT = merging.MERGING_EVENT
 QUOTA_WAIT_S = 900
 PROMPT_MARGIN = 2048  # room the CLI's own additions to the prompt may take
 CRASH_WAIT_S = 20  # a passing CLI fault gets this long before its one retry (SP17)
-FALLBACK_ON = ("rate_limit", "network", "crash", "stuck", "timeout")
+FALLBACK_ON = ("rate_limit", "network", "crash", "stuck", "timeout", "model")
 sleep = time.sleep
 
 

@@ -8,7 +8,10 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, computed_fiel
 
 Profile = Literal["read_only", "edit_worktree"]
 OutputKind = Literal["work", "plan", "review", "compact", "harvest"]
-ErrorKind = Literal["auth", "rate_limit", "network", "timeout", "empty", "schema", "crash", "stuck"]
+# `model` (SP22): the CLI does not know the model it was given
+ErrorKind = Literal[
+    "auth", "rate_limit", "network", "timeout", "empty", "schema", "crash", "stuck", "model"
+]
 
 
 class _Step(BaseModel):

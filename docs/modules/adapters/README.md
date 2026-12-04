@@ -63,3 +63,4 @@ Run one step as one call to a provider CLI (SP3 spec §8): build the command lin
 - 2026-10-23: codex `error` events followed by a completed turn are retries, not failures (SP3 M2 review).
 - 2026-10-23: antigravity provider (SP3 M2).
 - 2026-10-23: codex provider (SP3 M2).
+- 2026-12-04: `base.MODEL_ERROR`; `classify` and claude's error kinds return `model` for a model the CLI does not know (SP22).

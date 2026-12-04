@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from kengash_ai.adapters import stream
 from kengash_ai.adapters.base import (
+    MODEL_ERROR,
     CliProvider,
     checked,
     classify,
@@ -194,6 +195,8 @@ def _usage(data: dict[str, Any]) -> Usage:
 
 
 def _error_kind(status: object, text: str) -> ErrorKind:
+    if MODEL_ERROR.search(text):  # claude answers 404 for a model it does not know (SP22)
+        return "model"
     if status in (401, 403):
         return "auth"
     if status == 429:

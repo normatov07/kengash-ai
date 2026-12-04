@@ -2,12 +2,15 @@
 runs them, and settings still at an old package default; `init` and `doctor` use it."""
 
 import json
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from kengash_ai import settings
-from kengash_ai.model import KengashError, Settings, UserError
+from kengash_ai.adapters.claude import Claude
+from kengash_ai.model import KengashError, ProviderStatus, Settings, UserError, split_cli
 from kengash_ai.ops import configure
 from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.registry import load_registry
@@ -158,9 +161,12 @@ def fix_old_defaults(paths: StorePaths, slug: str | None) -> list[str]:
     return configure.save_settings(changes, project=slug, by=BY).keys if changes else []
 
 
-def checks(paths: StorePaths, *, fix: bool) -> list[Note]:
+def checks(
+    paths: StorePaths, *, fix: bool, statuses: Mapping[str, ProviderStatus] | None = None
+) -> list[Note]:
     """Doctor's lines: projects without a test command or a checks step, old defaults,
-    switched-on agents without a fallback (information)."""
+    switched-on agents without a fallback (information), and, given the providers' states,
+    models a CLI does not take (SP22)."""
     notes: list[Note] = []
     registry = load_registry(paths)
     for scope in [None, *sorted(registry.projects)]:
@@ -177,7 +183,59 @@ def checks(paths: StorePaths, *, fix: bool) -> list[Note]:
     for slug, entry in sorted(registry.projects.items()):
         notes += _project(paths, slug, entry.path, fix)
     notes += _fallbacks(paths, registry.projects)
+    if statuses is not None:
+        notes += model_notes(paths, statuses)
     return notes
+
+
+CLAUDE_ID = re.compile(r"^claude-[a-z0-9.-]+$")  # a full model id, which `--model` also takes
+
+
+def model_notes(paths: StorePaths, statuses: Mapping[str, ProviderStatus]) -> list[Note]:
+    """One warning per model a switched-on agent names in `cli`, `fallback`, `escalate` or
+    `by_importance` that its CLI does not take (SP22 spec §3.2). Claude takes its aliases
+    and full ids; a CLI with a live list must list the model; an empty list proves nothing.
+    A project names only what its own settings add."""
+    notes: list[Note] = []
+    seen: set[tuple[str, str, str]] = set()
+    for scope in [None, *sorted(load_registry(paths).projects)]:
+        try:
+            resolved = settings.load(paths, scope)
+        except (KengashError, UserError):
+            continue
+        for role, agent in sorted(resolved.agents.items()):
+            if not agent.on:
+                continue
+            named = [
+                ("cli", agent.cli),
+                *(("fallback", cli) for cli in agent.fallback),
+                *(("escalate", cli) for cli in agent.escalate),
+                *((f"by_importance.{k}", cli) for k, cli in sorted(agent.by_importance.items())),
+            ]
+            for field, cli in named:
+                if (role, field, cli) in seen:
+                    continue
+                seen.add((role, field, cli))
+                problem = _unknown_model(cli, statuses)
+                if problem:
+                    message = f"{scope or 'defaults'}: {role} {field} {cli}: {problem}"
+                    notes.append(Note(message, scope))
+    return notes
+
+
+def _unknown_model(cli: str, statuses: Mapping[str, ProviderStatus]) -> str | None:
+    provider, model = split_cli(cli)
+    if model is None:
+        return None  # the CLI's default model
+    if provider == "claude":
+        if model in Claude.MODELS or CLAUDE_ID.match(model):
+            return None
+        return f"claude does not know this model (it takes {', '.join(Claude.MODELS)} or a full id)"
+    status = statuses.get(provider)
+    if status is None or not status.live_models or not status.models or model in status.models:
+        return None
+    listed = ", ".join(status.models[:4])
+    return f"{provider} does not list this model (it lists {listed})"
 
 
 def _project(paths: StorePaths, slug: str, repo: Path, fix: bool) -> list[Note]:

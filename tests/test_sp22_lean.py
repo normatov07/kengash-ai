@@ -1,6 +1,7 @@
 """Lean pipeline: lead time, model checks, auto mode, one-session builds, escalation (SP22)."""
 
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,9 +10,11 @@ from test_ops_steps import QUOTA_RESET
 from typer.testing import CliRunner
 
 from kengash_ai import journal
+from kengash_ai.adapters import base
+from kengash_ai.adapters.claude import Claude
 from kengash_ai.cli import app
-from kengash_ai.model import Event
-from kengash_ai.ops import stats, steps
+from kengash_ai.model import Event, ProviderStatus
+from kengash_ai.ops import hygiene, stats, steps
 from kengash_ai.store import StorePaths
 
 # --- §3.1 lead time and the quota counter ---
@@ -98,3 +101,85 @@ def test_lead_time_starts_at_the_claim_not_the_creation(
     events = [event("ticket.created", "a", "08:00"), *lead_events()]
     monkeypatch.setattr(journal, "read", lambda paths, since: iter(events))
     assert stats.compute(store_paths, "app", 7).lead.median_min == 130
+
+
+# --- §3.2 dead model names ---
+
+
+def agy_status(models: list[str]) -> ProviderStatus:
+    return ProviderStatus(
+        name="antigravity", installed=True, signed_in=True, models=models, live_models=True
+    )
+
+
+def claude_status(version: str = "2.1.336 (Claude Code)") -> ProviderStatus:
+    return ProviderStatus(
+        name="claude", installed=True, signed_in=True, version=version, models=list(Claude.MODELS)
+    )
+
+
+def implementer(line: str) -> str:
+    return f"agents:\n  implementer: {{on: true, cli: claude/sonnet, skill: implement, {line}}}\n"
+
+
+def model_messages(store_paths: StorePaths, agy: list[str]) -> list[str]:
+    found = hygiene.model_notes(
+        store_paths, {"antigravity": agy_status(agy), "claude": claude_status()}
+    )
+    return [note.message for note in found]
+
+
+def test_doctor_names_a_model_the_cli_does_not_list(
+    store_paths: StorePaths, registered_repo: Path
+) -> None:
+    write_settings(store_paths, implementer("fallback: [antigravity/claude-opus-4-6-thinking]"))
+    (message,) = model_messages(store_paths, ["gemini-4-hydrogen-high"])
+    assert "implementer fallback antigravity/claude-opus-4-6-thinking" in message
+    assert "gemini-4-hydrogen-high" in message
+
+
+def test_an_empty_live_list_proves_nothing(store_paths: StorePaths, registered_repo: Path) -> None:
+    write_settings(store_paths, implementer("fallback: [antigravity/claude-opus-4-6-thinking]"))
+    assert model_messages(store_paths, []) == []
+
+
+@pytest.mark.parametrize(
+    ("cli", "dead"),
+    [("claude/opus", False), ("claude/claude-opus-5-5", False), ("claude/opus-4-6-thinking", True)],
+)
+def test_claude_takes_aliases_and_full_ids(
+    store_paths: StorePaths, registered_repo: Path, cli: str, dead: bool
+) -> None:
+    write_settings(store_paths, implementer(f"fallback: [{cli}]"))
+    assert bool(model_messages(store_paths, ["gemini-4-hydrogen-high"])) is dead
+
+
+def test_escalate_and_by_importance_are_checked(
+    store_paths: StorePaths, registered_repo: Path
+) -> None:
+    line = "escalate: [claude/opus-9], by_importance: {critical: antigravity/gone-model}"
+    write_settings(store_paths, implementer(line))
+    found = model_messages(store_paths, ["gemini-4-hydrogen-high"])
+    assert any("implementer escalate claude/opus-9" in m for m in found)
+    assert any("implementer by_importance.critical antigravity/gone-model" in m for m in found)
+
+
+def test_classify_knows_an_agy_model_error() -> None:
+    text = 'invalid model selection (--model "x"): model x is not recognized as a known model'
+    assert base.classify(text) == "model"
+
+
+def test_an_unknown_model_falls_back(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths
+) -> None:
+    write_settings(
+        store_paths,
+        "agents:\n"
+        "  planner: {on: true, cli: claude/opus, skill: plan, fallback: [claude/sonnet]}\n",
+    )
+    fake_clis.queue("claude", fixture="claude/unknown_model.json")
+    fake_clis.queue("claude", fixture="claude/work_resume.json")
+    end = steps.run_job("7b55e0c1", steps=1)
+    assert end.status != "in_process/failed"
+    argv = fake_clis.calls("claude")[-1]["argv"]
+    assert argv[argv.index("--model") + 1] == "sonnet"
