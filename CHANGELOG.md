@@ -7,7 +7,7 @@ All notable changes to this project are written here. The format follows [Keep a
 ### Added
 
 - `kengash stats` prints lead time: the median minutes from claim to merge per merged ticket, split into work, gates, subscription waits and the rest. The worker now journals when a subscription wait ends, so waits are counted. `--json` carries the same split as `lead`.
-- `kengash doctor` names every model an agent's `cli`, `fallback`, `escalate` or `by_importance` names that its CLI does not take, and a CLI's unknown-model reply moves to the next fallback.
+- `kengash doctor` names every model an agent's `cli`, `fallback`, `escalate` or `by_importance` names that its CLI does not take, and a CLI's unknown-model reply moves to the next fallback. It also warns when a provider that only an `escalate` list names cannot run, and checks each provider once.
 
 ### Changed
 

@@ -28,7 +28,9 @@ from kengash_ai.ops import (
     hygiene,
     merging,
     notify,
+    projects,
     prompts,
+    providers,
     queue,
     skills,
     slots,
@@ -778,3 +780,61 @@ def test_the_shipped_seed_builds_a_simple_ticket_in_one_session(
     assert engine.ticket().meta.status == "in_process/awaiting_merge"
     assert prompts.PLAN_FIRST[:40] in json.dumps(fake_clis.calls("codex")[0])
     assert len(fake_clis.calls("claude")) == 1  # the code reviewer; no planner ran
+
+
+# --- review minors: coverage the final review asked for ---
+
+
+def test_doctor_names_an_old_claude_and_both_ways_out(
+    registered_repo: Path, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = providers._detect
+    monkeypatch.setattr(
+        providers,
+        "_detect",
+        lambda paths, name: (
+            claude_status("2.1.200 (Claude Code)") if name == "claude" else real(paths, name)
+        ),
+    )
+    report = projects.doctor(paths=store_paths)
+    expected = (
+        "Claude Code 2.1.200 is older than 2.1.283, which auto mode needs: install a newer "
+        "Claude Code, or switch providers.claude.permission to allowlist"
+    )
+    assert expected in [problem.message for problem in report.problems]
+
+
+def test_doctor_reports_a_dead_fallback_model(
+    registered_repo: Path, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = providers._detect
+    monkeypatch.setattr(
+        providers,
+        "_detect",
+        lambda paths, name: (
+            agy_status(["gemini-4-hydrogen"]) if name == "antigravity" else real(paths, name)
+        ),
+    )
+    write_settings(store_paths, implementer("fallback: [antigravity/gemini-3.8-flash-high]"))
+    report = projects.doctor(paths=store_paths)
+    assert any("gemini-3.8-flash-high" in problem.message for problem in report.problems)
+
+
+def test_a_worker_parks_an_escalated_ticket_at_its_cap(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths
+) -> None:
+    doc = engine.ticket()
+    doc.meta.loop_max = 1
+    documents.save_ticket(store_paths.project("payments-api"), doc)
+    state = engine.state()
+    state.escalated = True  # its one fresh retry is spent
+    runtime.save_ticket_state(store_paths, "7b55e0c1", state)
+    fake_clis.queue("claude", fixture="claude/work_resume.json")
+    fake_clis.queue("codex", fixture="codex/work_resume.jsonl", edits={"retry.py": "retries = 3\n"})
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))
+    steps.run_job("7b55e0c1", steps=4)
+    assert engine.ticket().meta.status == "in_queue/parked"
+    assert engine.state().approval == "loop_cap"
+    assert "ticket.parked" in [e.type for e in journal.read(store_paths)]
+    assert slots.occupied(store_paths) == []  # its slot is free for other tickets
+    assert len(fake_clis.calls("codex")) == 1  # no further implement turn after the park
