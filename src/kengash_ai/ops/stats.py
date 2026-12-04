@@ -1,6 +1,6 @@
 """What a run cost and what it bought (SP20 spec §3.4), read from the journal only."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from statistics import median
@@ -127,9 +127,9 @@ def _lead(events: list[Event]) -> LeadTime:
     its resume), and the rest. A wait or gate that never closes adds nothing."""
     claimed: dict[str, datetime] = {}
     created: dict[str, datetime] = {}
-    work: Counter[str] = Counter()
-    gate: Counter[str] = Counter()
-    quota: Counter[str] = Counter()
+    work: defaultdict[str, float] = defaultdict(float)
+    gate: defaultdict[str, float] = defaultdict(float)
+    quota: defaultdict[str, float] = defaultdict(float)
     gate_open: dict[str, datetime] = {}
     quota_open: dict[tuple[str, object], datetime] = {}
     spans: dict[str, float] = {}

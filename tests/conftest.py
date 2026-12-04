@@ -18,7 +18,7 @@ from kengash_ai import gitops, settings
 from kengash_ai.model import Doc, Plan, Ticket, TicketState
 from kengash_ai.ops import harvest, projects, skills, steps
 from kengash_ai.store import StorePaths, documents, runtime
-from kengash_ai.store.seed import ensure_store
+from kengash_ai.store.seed import ensure_store, package_default
 
 NOW = datetime(2026, 10, 22, 9, 41, tzinfo=UTC)
 FAKES = Path(__file__).parent / "fakes"
@@ -260,7 +260,7 @@ def keep_planner(store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch) -> No
     """The engine's ticket starts at a planner step: keep the pre-SP22 `simple` workflow in the
     package seed and the store's defaults, so step-mechanics tests keep their planner. SP22's
     own tests use the real seed."""
-    seed = settings.package_default
+    seed = package_default
     text = seed("SETTINGS.md")
     assert SIMPLE_SP22 in text
     planned = text.replace(SIMPLE_SP22, SIMPLE_PLANNED)

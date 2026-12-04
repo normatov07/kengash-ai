@@ -74,6 +74,7 @@ def test_a_quota_wait_journals_its_resume(engine, fake_clis, store_paths, monkey
     kinds = [e.type for e in journal.read(store_paths)]
     assert kinds.index("step.quota_resume") > kinds.index("step.quota_wait")
 
+
 def test_lead_time_splits_work_gates_quota_and_other(monkeypatch, store_paths):
     # a: claimed 10:00, works 10:00-10:20, gate 10:20-11:20, quota 11:20-11:50,
     #    works 11:50-12:00, merged 12:10  → 130 min: work 30, gates 60, quota 30, other 10
@@ -82,10 +83,12 @@ def test_lead_time_splits_work_gates_quota_and_other(monkeypatch, store_paths):
     assert (found.lead.tickets, found.lead.median_min) == (1, 130)
     assert found.lead.shares() == {"work": 23, "gates": 46, "quota": 23, "other": 8}
 
+
 def test_a_wait_with_no_resume_is_not_quota(monkeypatch, store_paths):  # Review Focus 5
     # step.start, step.quota_wait, then nothing for that ticket
     found = stats.compute(store_paths, "app", 7)
     assert found.quota_minutes == 0 and found.lead.tickets == 0
+
 
 def test_stats_prints_the_lead_line(monkeypatch, store_paths):
     result = CliRunner().invoke(app, ["stats", "-p", "app"])
@@ -119,17 +122,37 @@ Build the events with the `event()` helper pattern from `tests/test_sp20_balance
 
 ```python
 def test_doctor_names_a_model_the_cli_does_not_list(store_paths, registered_repo):
-    write_settings(store_paths, "agents:\n  implementer: {on: true, cli: claude/sonnet, skill: implement, fallback: [antigravity/claude-opus-4-6-thinking]}\n")
-    notes = hygiene.model_notes(store_paths, {"antigravity": agy_status(["gemini-4-hydrogen-high"]), "claude": claude_status()})
-    assert any("antigravity/claude-opus-4-6-thinking" in n.message and "gemini-4-hydrogen-high" in n.message for n in notes)
+    write_settings(
+        store_paths,
+        "agents:\n  implementer: {on: true, cli: claude/sonnet, skill: implement, fallback: [antigravity/claude-opus-4-6-thinking]}\n",
+    )
+    notes = hygiene.model_notes(
+        store_paths,
+        {"antigravity": agy_status(["gemini-4-hydrogen-high"]), "claude": claude_status()},
+    )
+    assert any(
+        "antigravity/claude-opus-4-6-thinking" in n.message
+        and "gemini-4-hydrogen-high" in n.message
+        for n in notes
+    )
+
 
 def test_an_empty_live_list_proves_nothing(store_paths):  # Review Focus 2
-    assert hygiene.model_notes(store_paths, {"antigravity": agy_status([]), "claude": claude_status()}) == []
+    assert (
+        hygiene.model_notes(store_paths, {"antigravity": agy_status([]), "claude": claude_status()})
+        == []
+    )
 
-@pytest.mark.parametrize(("cli", "dead"), [("claude/opus", False), ("claude/claude-opus-5-5", False), ("claude/opus-4-6-thinking", True)])
+
+@pytest.mark.parametrize(
+    ("cli", "dead"),
+    [("claude/opus", False), ("claude/claude-opus-5-5", False), ("claude/opus-4-6-thinking", True)],
+)
 def test_claude_takes_aliases_and_full_ids(store_paths, cli, dead): ...
 
+
 def test_escalate_and_by_importance_are_checked(store_paths): ...  # both fields produce notes
+
 
 def test_an_unknown_model_falls_back(engine, fake_clis):
     fake_clis.queue("claude", fixture="claude/unknown_model.json")
@@ -137,8 +160,14 @@ def test_an_unknown_model_falls_back(engine, fake_clis):
     end = steps.run_job("7b55e0c1", steps=1)
     assert end.status != "in_process/failed"
 
+
 def test_classify_knows_an_agy_model_error():
-    assert base.classify('invalid model selection (--model "x"): model x is not recognized as a known model') == "model"
+    assert (
+        base.classify(
+            'invalid model selection (--model "x"): model x is not recognized as a known model'
+        )
+        == "model"
+    )
 ```
 
 `agy_status(models)` builds `ProviderStatus(name="antigravity", installed=True, signed_in=True, models=models, live_models=True)`. `claude_status()` uses `models=list(Claude.MODELS)` and `live_models=False`. Check the engine fixture's fallback chain in `tests/conftest.py` and queue whichever CLI it names.
@@ -169,21 +198,26 @@ def test_classify_knows_an_agy_model_error():
 
 ```python
 def test_editing_steps_use_auto_mode(tmp_path):
-    argv = Claude().command(request(tmp_path, profile="edit_worktree", permission="auto", test_cmd="uv run pytest"))
+    argv = Claude().command(
+        request(tmp_path, profile="edit_worktree", permission="auto", test_cmd="uv run pytest")
+    )
     assert argv[argv.index("--permission-mode") + 1] == "auto" and "acceptEdits" not in argv
     env = json.loads(argv[argv.index("--settings") + 1])["autoMode"]["environment"]
     assert env[0] == "$defaults" and str(tmp_path) in env[1]
     assert "Bash(uv run pytest:*)" in argv
 
-def test_allowlist_keeps_accept_edits(tmp_path): ...      # "acceptEdits" in argv, no "--settings"
-def test_read_only_ignores_permission(tmp_path): ...      # "dontAsk" in argv
-def test_bypass_still_wins(tmp_path): ...                  # "--dangerously-skip-permissions" in argv
+
+def test_allowlist_keeps_accept_edits(tmp_path): ...  # "acceptEdits" in argv, no "--settings"
+def test_read_only_ignores_permission(tmp_path): ...  # "dontAsk" in argv
+def test_bypass_still_wins(tmp_path): ...  # "--dangerously-skip-permissions" in argv
+
 
 def test_a_worker_asks_for_auto_mode_by_default(engine, fake_clis):
     fake_clis.queue("claude", fixture="claude/work_resume.json")
     steps.run_job("7b55e0c1", steps=1)  # pick a ticket whose step is claude-run and editing
     argv = fake_clis.calls("claude")[0]["argv"]
     assert argv[argv.index("--permission-mode") + 1] == "auto"
+
 
 @pytest.mark.parametrize(("version", "noted"), [("2.1.200", True), ("2.1.336", False)])
 def test_doctor_warns_when_claude_is_too_old_for_auto_mode(version, noted):  # Review Focus 3
@@ -220,25 +254,41 @@ def test_seeded_workflows_build_in_one_session(store_paths):
     resolved = settings.load(store_paths, None)
     assert resolved.workflows["simple"].steps == ["implement", "review_code"]
     assert resolved.workflows["standard"].steps == ["implement", "review_code"]
-    assert resolved.workflows["critical"].steps == ["plan", "review_plan", "implement", "review_code", "security"]
+    assert resolved.workflows["critical"].steps == [
+        "plan",
+        "review_plan",
+        "implement",
+        "review_code",
+        "security",
+    ]
 
-def test_an_implementer_with_no_plan_plans_first(ticket): ...   # PLAN_FIRST in new_prompt(..., Handoff "")
-def test_an_implementer_with_a_plan_just_builds(ticket): ...    # PLAN_FIRST not in prompt when Handoff set
+
+def test_an_implementer_with_no_plan_plans_first(
+    ticket,
+): ...  # PLAN_FIRST in new_prompt(..., Handoff "")
+def test_an_implementer_with_a_plan_just_builds(
+    ticket,
+): ...  # PLAN_FIRST not in prompt when Handoff set
 def test_the_handoff_keeps_forty_lines():
     assert len(prompts.handoff_text("\n".join(f"l{i}" for i in range(50))).splitlines()) == 40
+
 
 def test_role_skills_fit_the_new_caps():
     caps = Settings().skill
     assert (caps.max_lines, caps.max_words) == (150, 1200)
     assert not skills.lint([skills.roles_dir()], commands=set(), caps=caps)
 
+
 def test_doctor_fix_drops_seeded_plan_steps_only(store_paths):  # Review Focus 1
     write_settings(store_paths, STANDARD_WITH_RUN_TESTS + CRITICAL_SEED + HOTFIX_CUSTOM)
     hygiene.fix_old_defaults(store_paths, None)
     flows = settings.scope_layer(store_paths, None)["workflows"]
-    assert flows["standard"] == {"steps": ["implement", "run_tests", "review_code"],
-                                 "on_fail": {"review_code": "implement", "run_tests": "implement"}}
+    assert flows["standard"] == {
+        "steps": ["implement", "run_tests", "review_code"],
+        "on_fail": {"review_code": "implement", "run_tests": "implement"},
+    }
     assert flows["critical"] == CRITICAL_SEED_DICT and flows["hotfix"] == HOTFIX_DICT
+
 
 def test_doctor_fix_updates_only_the_old_skill_caps(store_paths): ...  # 80→150, 400→1200; 120 kept
 ```
@@ -340,7 +390,8 @@ def test_the_implementer_handoff_has_its_slots():
         assert slot in text
     assert "at most 40 lines" in text
 
-def test_the_planner_handoff_has_its_slots(): ...   # Authority:, Files:, Interfaces:, Callers:, Tests:, Risks:
+
+def test_the_planner_handoff_has_its_slots(): ...  # Authority:, Files:, Interfaces:, Callers:, Tests:, Risks:
 def test_reviewers_verify_findings_and_read_repo_rules(): ...  # review-code names AGENTS.md and CLAUDE.md and says to open each finding's line
 def test_skills_soften_emphasis():
     for path in [*ROLES.glob("*/SKILL.md"), *SKILLS.glob("*/SKILL.md")]:

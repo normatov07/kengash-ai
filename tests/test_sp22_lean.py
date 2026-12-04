@@ -94,7 +94,7 @@ def test_stats_prints_the_lead_line(
     monkeypatch: pytest.MonkeyPatch, store_paths: StorePaths
 ) -> None:
     monkeypatch.setattr(journal, "read", lambda paths, since: iter(lead_events()))
-    monkeypatch.setattr(stats.StorePaths, "default", staticmethod(lambda: store_paths))
+    monkeypatch.setattr(StorePaths, "default", staticmethod(lambda: store_paths))
     result = CliRunner().invoke(app, ["stats"])
     assert result.exit_code == 0, result.output
     expected = (
@@ -541,3 +541,16 @@ def test_grill_and_ticket_carry_the_new_rules() -> None:
     assert '"yes"' in grill
     ticket = (SKILLS / "ticket" / "SKILL.md").read_text(encoding="utf-8")
     assert "prefactor" in ticket.lower()
+
+
+@pytest.mark.parametrize(("legacy", "mode"), [("false", "park"), ("true", "escalate")])
+def test_doctor_fix_moves_loop_ask_at_cap(
+    store_paths: StorePaths, registered_repo: Path, legacy: str, mode: str
+) -> None:
+    write_settings(store_paths, f"loop_ask_at_cap: {legacy}\n", slugs=(None,))
+    assert "loop_ask_at_cap" in hygiene.old_defaults(store_paths, None)
+    assert settings.load(store_paths, None).loop_at_cap == mode  # read the same before the fix
+    hygiene.fix_old_defaults(store_paths, None)
+    own = settings.scope_layer(store_paths, None)
+    assert own == {"loop_at_cap": mode}
+    assert settings.load(store_paths, None).loop_at_cap == mode

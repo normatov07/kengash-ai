@@ -4,6 +4,22 @@ All notable changes to this project are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- `kengash stats` prints lead time: the median minutes from claim to merge per merged ticket, split into work, gates, subscription waits and the rest. The worker now journals when a subscription wait ends, so waits are counted.
+- `kengash doctor` names every model an agent's `cli`, `fallback`, `escalate` or `by_importance` names that its CLI does not take, and a CLI's unknown-model reply moves to the next fallback.
+
+### Changed
+
+- Claude editing steps run in Claude Code's auto mode, so routine project commands (the project's own scripts, a local merge) no longer stop a ticket. `providers.claude.permission: allowlist` keeps the old fixed list; `doctor` warns when Claude Code is older than 2.1.283.
+- Simple and standard tickets plan and build in one implementer session (`[implement, review_code]`); critical tickets keep their planner and plan review. Handoffs keep 40 lines; skills may have 150 lines and 1,200 words.
+- At a loop limit or stall, a ticket gets one retry in a fresh session with `loop_grant` more loops, then parks, frees its paths and notifies you (`loop_at_cap: escalate`). `kengash approve <id> --loops N` restarts it. `loop_at_cap: ask` keeps the old question; `park` parks at once. Auto mode asks nothing while the loop runs.
+- The role skills were rewritten from 146 review findings: the implementer and planner name the file that decides the Acceptance's values, list every caller they change, and write tests whose expected values do not come from the code under test; reviewers check the Acceptance and the repo's own `AGENTS.md` and `CLAUDE.md`, and open each finding's line before reporting it.
+
+### Upgrading
+
+- Run `kengash doctor --fix`: it moves `loop_ask_at_cap` to `loop_at_cap`, the old skill caps (80 lines, 400 words) to the new ones, and drops the plan steps from `simple` and `standard` workflows that still open with them.
+
 ## [0.7.0] - 2026-11-09
 
 ### Added

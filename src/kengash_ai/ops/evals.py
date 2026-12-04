@@ -36,7 +36,7 @@ HEX8 = re.compile(r"\b[0-9a-f]{8}\b")
 CHEAPEST: dict[str, str | None] = {
     "claude": "haiku",
     "codex": None,
-    "antigravity": "gemini-3.8-flash-low",
+    "antigravity": "gemini-4-hydrogen-low",  # agy retired gemini-3.8 (SP22)
 }
 CLAUDE_TOOLS = ("Read", "Grep", "Glob", "Bash(kengash:*)")
 # agy's allow-rules for the same, plus the read-only commands agy reaches for to look
