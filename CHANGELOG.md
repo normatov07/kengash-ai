@@ -4,6 +4,8 @@ All notable changes to this project are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
 ### Added
 
 - `kengash stats` prints lead time: the median minutes from claim to merge per merged ticket, split into work, gates, subscription waits and the rest. The worker now journals when a subscription wait ends, so waits are counted. `--json` carries the same split as `lead`.
@@ -19,6 +21,10 @@ All notable changes to this project are written here. The format follows [Keep a
 ### Upgrading
 
 - Run `kengash doctor --fix`: it moves `loop_ask_at_cap` to `loop_at_cap`, the old skill caps (80 lines, 400 words) to the new ones, and drops the plan steps from `simple` and `standard` workflows that still open with them. A ticket waiting at a dropped plan step starts with its implementer, who plans.
+
+### Security
+
+- The lockfile moves opentelemetry-api to 1.45.3 (CVE-2026-126360) and virtualenv to 21.15.14 (PYSEC-2026-4402).
 
 ## [0.7.0] - 2026-11-09
 
@@ -208,6 +214,7 @@ The first release.
 
 - The UI checks Host, Origin, a per-run token and an `X-Harness` header on changes, and sends a strict Content Security Policy with framing, sniffing and referrer protections.
 
+[0.8.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.8.0
 [0.7.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.7.0
 [0.6.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.6.0
 [0.5.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.5.0

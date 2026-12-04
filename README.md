@@ -35,6 +35,10 @@ Leave out `[ui]` for the CLI alone. The latest code: `uv tool install 'kengash-a
 
 The skills install as the `kengash` plugin: in Claude Code and Antigravity you type `/kengash:plan`, `/kengash:grill`, `/kengash:ticket`, `/kengash:loop` and `/kengash:ui`; Codex has no plugin namespace, so it gets `$kengash-plan` and so on. Claude Code can also take the plugin from its marketplace: `/plugin marketplace add normatov07/kengash-ai`, then `/plugin install kengash@kengash-ai`.
 
+### Upgrading from 0.7.0
+
+`uv tool upgrade kengash-ai`, then `kengash skills install --agent … --global --yes` again: the role and loop skills were rewritten. Run `kengash doctor --fix`: it moves `loop_ask_at_cap` to `loop_at_cap`, raises the skill caps to 150 lines and 1,200 words, and drops the plan steps from `simple` and `standard` workflows, whose implementer now plans and builds in one session (`critical` keeps its planner). Claude editing steps run in Claude Code's auto mode, which needs Claude Code 2.1.283 or newer; `providers.claude.permission: allowlist` keeps the old fixed list. `kengash doctor` now names models your CLIs no longer take: pick new ones on the Agents page.
+
 ### Upgrading from 0.6.0
 
 `uv tool upgrade kengash-ai`, then `kengash skills install --agent … --global --yes` again. `--yes` replaces skills that differ, so it overwrites any hand edits to them. This adds the chat-capture hooks on Claude Code. `plan save` now needs a `## Lasting decisions` section, and `ticket add` needs `needs` on a dependency and `provides` on a ticket others depend on. Run `kengash doctor --fix` for the new token cap.
@@ -63,7 +67,7 @@ Run `kengash skills install --agent … --global` again: the commands are now `/
 Then, in your agent:
 
 1. `/kengash:plan` (or `/kengash:grill` to be interviewed first): a plan, reviewed by an agent on another provider. Once you approve it, it becomes tickets with importance, dependencies and touched paths, and the loop follows: at once when Auto mode is on (Settings or Overview in the UI), otherwise your agent asks once. `/kengash:ticket "<prompt>"` makes tickets from a short prompt instead.
-2. `/kengash:loop`: tickets run in their loops, independent ones at once; the agent waits, reports gates and asks before granting loops. Green tickets merge into your local main by themselves after a recheck (`merge.mode: ask` keeps each merge for you). One loop covers a project at a time: a second one is refused and told which session runs it.
+2. `/kengash:loop`: tickets run in their loops, independent ones at once; the agent waits and reports gates. A ticket that reaches its loop limit or stalls gets one retry in a fresh session, then parks so the rest go on (`loop_at_cap: ask` asks you instead). Green tickets merge into your local main by themselves after a recheck (`merge.mode: ask` keeps each merge for you). One loop covers a project at a time: a second one is refused and told which session runs it.
 3. Watch the workers: each one opens its own terminal tab (`kg <id>`) showing every read, edit and command as it happens, and the loop opens a dashboard tab (`kengash watch`): running workers, sessions and tokens per CLI, what needs you, the latest actions. Tabs open in Orca, tmux or gnome-terminal (`watch.terminal` names any other; `watch.tabs: off` turns them off), and a desktop notification tells you when a ticket needs you. `kengash ps`, `kengash logs <id> -f` and the UI's Live tab show the same. To talk to one worker yourself once it stops: `kengash ticket attach <id> --tab`.
 4. `/kengash:ui` (or `kengash ui open`): the web UI on 127.0.0.1 behind a private link.
 
