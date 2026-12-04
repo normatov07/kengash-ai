@@ -618,6 +618,7 @@ def _wait_quota(job: _Job, ready: _Ready, result: StepResult) -> None:
         sleep(nap)
         runtime.beat(job.paths, job.ticket_id)
         remaining -= nap
+    _journal(job, "step.quota_resume", step=ready.step)  # `stats` closes the wait here (SP22)
     step_status = lifecycle.step_status(ready.resolved, ready.step)
     _update(job, ready.step, lambda doc, state: _status(doc, step_status))
 

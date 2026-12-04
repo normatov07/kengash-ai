@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from statistics import median
 
 from kengash_ai import journal
 from kengash_ai.model import Event
@@ -24,6 +25,29 @@ class ModelRow:
 
 
 @dataclass
+class LeadTime:
+    """Merged tickets' claim-to-merge minutes, split by what filled them (SP22 spec §3.1)."""
+
+    tickets: int = 0
+    median_min: int = 0
+    work_min: int = 0
+    gate_min: int = 0
+    quota_min: int = 0
+    other_min: int = 0
+
+    def shares(self) -> dict[str, int]:
+        """Each part as a whole percentage of the total; all 0 when nothing merged."""
+        parts = {
+            "work": self.work_min,
+            "gates": self.gate_min,
+            "quota": self.quota_min,
+            "other": self.other_min,
+        }
+        total = sum(parts.values())
+        return {k: round(100 * v / total) if total else 0 for k, v in parts.items()}
+
+
+@dataclass
 class Stats:
     days: int
     minutes: dict[int, int] = field(default_factory=dict)  # workers running → minutes
@@ -33,6 +57,7 @@ class Stats:
     models: list[ModelRow] = field(default_factory=list)
     gates: dict[str, int] = field(default_factory=dict)  # cause → how many
     quota_minutes: int = 0  # steps waiting for a subscription limit, added up
+    lead: LeadTime = field(default_factory=LeadTime)
 
     @property
     def mean_workers(self) -> float:
@@ -51,7 +76,7 @@ def compute(paths: StorePaths, project: str | None, days: int) -> Stats:
     since = date.today() - timedelta(days=days - 1)
     events = [e for e in journal.read(paths, since=since) if project in (None, e.project)]
     minutes, quota = _minutes(events)
-    found = Stats(days, minutes=minutes, quota_minutes=quota)
+    found = Stats(days, minutes=minutes, quota_minutes=quota, lead=_lead(events))
     rows: dict[str, ModelRow] = {}
     last: dict[str, ModelRow] = {}  # ticket → the model that last implemented it
     gates: Counter[str] = Counter()
@@ -90,6 +115,64 @@ def _count_step(
         row = last.pop(ticket)
         row.reviewed += 1
         row.passed += extra.get("verdict") == "pass"
+
+
+_GATE_OPEN = frozenset({"ticket.needs_approval", "ticket.stalled"})
+_GATE_CLOSE = frozenset({"ticket.approved", "ticket.moved", "ticket.claimed"})
+
+
+def _lead(events: list[Event]) -> LeadTime:
+    """Per merged ticket, from its first claim (else creation) to its merge: step time, gate
+    time (a gate until the ticket's next approval, move or claim), quota time (a wait until
+    its resume), and the rest. A wait or gate that never closes adds nothing."""
+    claimed: dict[str, datetime] = {}
+    created: dict[str, datetime] = {}
+    work: Counter[str] = Counter()
+    gate: Counter[str] = Counter()
+    quota: Counter[str] = Counter()
+    gate_open: dict[str, datetime] = {}
+    quota_open: dict[tuple[str, object], datetime] = {}
+    spans: dict[str, float] = {}
+    for event in events:
+        ticket = event.ticket
+        if not ticket:
+            continue
+        extra = event.model_extra or {}
+        if event.type == "ticket.claimed":
+            claimed.setdefault(ticket, event.ts)
+        elif event.type == "ticket.created":
+            created.setdefault(ticket, event.ts)
+        if event.type == "step.end":
+            work[ticket] += float(extra.get("duration_s") or 0)
+        elif event.type in _GATE_OPEN:
+            gate_open.setdefault(ticket, event.ts)
+        elif event.type == "step.quota_wait":
+            quota_open[(ticket, extra.get("step"))] = event.ts
+        elif event.type == "step.quota_resume":
+            opened = quota_open.pop((ticket, extra.get("step")), None)
+            if opened is not None:
+                quota[ticket] += (event.ts - opened).total_seconds()
+        elif event.type == "ticket.merged" and (start := claimed.get(ticket, created.get(ticket))):
+            spans[ticket] = (event.ts - start).total_seconds()
+        if event.type in _GATE_CLOSE and ticket in gate_open:
+            gate[ticket] += (event.ts - gate_open.pop(ticket)).total_seconds()
+    if not spans:
+        return LeadTime()
+    seconds = {"work": 0.0, "gate": 0.0, "quota": 0.0, "other": 0.0}
+    for ticket, span in spans.items():
+        parts = (work[ticket], gate[ticket], quota[ticket])
+        seconds["work"] += parts[0]
+        seconds["gate"] += parts[1]
+        seconds["quota"] += parts[2]
+        seconds["other"] += max(span - sum(parts), 0.0)
+    return LeadTime(
+        tickets=len(spans),
+        median_min=round(median(spans.values()) / 60),
+        work_min=round(seconds["work"] / 60),
+        gate_min=round(seconds["gate"] / 60),
+        quota_min=round(seconds["quota"] / 60),
+        other_min=round(seconds["other"] / 60),
+    )
 
 
 def _cause(reason: str) -> str:

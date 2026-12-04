@@ -772,6 +772,13 @@ def show_stats(
     typer.echo(f"parallel: mean {found.mean_workers:.2f} workers when busy ({busy})")
     per = f", {found.tokens // found.merged:,} tokens per merged ticket" if found.merged else ""
     typer.echo(f"tickets: {found.merged} merged, {found.first_pass} on the first loop{per}")
+    if found.lead.tickets:
+        share = found.lead.shares()
+        typer.echo(
+            f"lead time: median {found.lead.median_min} min per merged ticket; "
+            f"work {share['work']}%, gates {share['gates']}%, "
+            f"quota {share['quota']}%, other {share['other']}%"
+        )
     for row in found.models:
         typer.echo(
             f"implementer {row.cli}: {row.runs} runs, {row.tokens:,} tokens, "

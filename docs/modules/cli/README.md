@@ -63,3 +63,4 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 - 2026-10-26: every run first moves a 0.1.0 store once and prints the note on stderr (SP8).
 - 2026-10-26: the package is `kengash_ai` (the app is Kengash AI, distributed as `kengash-ai`; SP7 spec decision 16).
 - 2026-10-26: on native Windows every command exits 4 with "kengash runs on Linux and macOS; on Windows use WSL" (SP7).
+- 2026-12-04: `stats` prints the lead-time line: median minutes per merged ticket and its split (SP22).

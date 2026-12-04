@@ -7,7 +7,7 @@ Use cases shared by the CLI and the UI. Each function takes plain arguments, wor
 ## Interface
 
 - `relay._recover`: in Auto mode, restarts a failed ticket up to `AUTO_RETRIES` times and retries an unfinished merge once it has been quiet for `RETRY_AFTER` (SP21 spec §3).
-- `stats.compute(paths, project, days)` → `Stats(minutes, merged, first_pass, tokens, models, gates)`, from the journal (SP20 spec §3.4); `agents.pick(..., loop=)` puts `escalate` first from loop 2.
+- `stats.compute(paths, project, days)` → `Stats(minutes, merged, first_pass, tokens, models, gates, lead)`, from the journal (SP20 spec §3.4); `lead` is a `LeadTime` (claim to merge, split into work, gates, quota and other, SP22); `agents.pick(..., loop=)` puts `escalate` first from loop 2.
 - `merging`: a rebase conflict is replayed and settled (`_settle`): generated files regenerate, anything else goes back to implement at no loop cost; `checks.generate_request`; `hygiene` treats 250,000 and 1,000,000 as old token caps; `steps._freshen` rebases a moved base before review (SP19).
 - `harvest` (SP18 spec §3): `submit` queues text and starts the job, never raising; `run_harvest` drains the spool; `from_hook` reads a Claude Code hook; `read_chat`; `queue_plan`. `tickets.check_batch`; `queue.stuck`; `skills.install_hooks`.
 - `projects.init_project(path)` → `InitResult`: registers the repo containing `path`, seeds its store folder, links `<repo>/.kengash`, adds the exclude entry. Idempotent.
@@ -130,3 +130,4 @@ Use cases shared by the CLI and the UI. Each function takes plain arguments, wor
 - 2026-11-06: `activity` (SP12 M2).
 - 2026-11-06: `calls.failure(…, worktree=, changed=)`: one line of at most 300 characters (the detail's first line, shortened), the log, and for an editing step `work kept in <worktree> (N files changed)`; `steps` points `state.running.log` at each attempt and clears it when the worker fails the step; an editing step over uncommitted changes gets `prompts.RETRY_NOTE` (SP12 M1).
 - 2026-11-06: `steps._call`: a `network` error gets one resumed turn (`prompts.NETWORK_PROMPT`), then the fallback under `fallback_on_error`, then fails; the commit-hook repair turn resumes a network error once too; a failed call stores the session it opened (`_keep_session`) so `kengash run` resumes it (SP12 M1).
+- 2026-12-04: the worker journals `step.quota_resume`, so `stats` counts quota waits; `stats.LeadTime` (SP22).
