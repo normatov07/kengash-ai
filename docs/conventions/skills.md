@@ -20,9 +20,9 @@ Skills follow the Agent Skills specification (agentskills.io):
 
 | Limit | Value | Setting |
 |---|---|---|
-| Lines | 80 | `skill.max_lines` |
-| Words | 400 | `skill.max_words` |
-| Target | 200 words | — |
+| Lines | 150 | `skill.max_lines` |
+| Words | 1,200 | `skill.max_words` |
+| Target | 200 words for installed skills | — |
 
 An installed skill's name and description load into every session of every agent it is installed in; keep both short.
 

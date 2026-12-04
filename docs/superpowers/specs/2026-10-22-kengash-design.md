@@ -204,7 +204,7 @@ updated: 2026-10-22T12:05:00Z
 ---
 ## Scope          what this slice delivers, end to end
 ## Acceptance     - [ ] checkable criteria
-## Handoff        latest step's notes for the next agent; replaced each step; at most 15 lines
+## Handoff        latest step's notes for the next agent; replaced each step; at most 40 lines (SP22; was 15)
 ## Findings       open review findings: severity · file:line · issue · fix
 ## Decisions      lasting choices workers proposed: `- <decision>. why: … rejected: ….`; at most 6; recorded in DECISIONS.md when the ticket merges (SP16)
 ## Check output   the last failing check's digest (headline, fenced excerpt); cleared when checks pass; at most 62 lines (SP15)
@@ -227,7 +227,7 @@ Statuses, written `<folder>/<sub_status>`:
 | DECISIONS.md | global; entries tagged `[project]` | conductor; every new worker session (`[project]` and `[global]` lines, newest kept) | `harness memory add --decision`; `plan approve` (the plan's `## Lasting decisions`); `merge` (the ticket's `## Decisions`) (SP16) | 300 lines, then the oldest move to `archive/` |
 | PROCESS.md | project | every new worker session of that project (its head) | user, conductor (`harness memory add --process`, SP16) | 100 lines |
 | SETTINGS.md | project | harness only; agents never parse it | user, UI | schema-validated |
-| Ticket `## Handoff` | ticket | the next worker | harness, from worker JSON | 15 lines |
+| Ticket `## Handoff` | ticket | the next worker | harness, from worker JSON | 40 lines (SP22) |
 
 One fact per line, about 20 words at most:
 
@@ -257,7 +257,8 @@ loop_max.simple: 3
 loop_max.standard: 4
 loop_max.critical: 6
 loop_grant: 2                 # loops added per approval
-loop_ask_at_cap: true         # false: park the ticket instead of asking
+loop_at_cap: escalate         # SP22: escalate | ask | park; at a loop cap or stall: one more round fresh on the
+                              # escalate model, then park (old key loop_ask_at_cap: false means park)
 loop_count_rejected_review: true   # false: plan-review rejections count only toward plan.review_max
 stall_repeat: 2               # the same finding fails this many loops in a row → stalled
 loop_start: ask              # auto: start the loop as soon as tickets are added (Auto mode, SP11)
@@ -278,8 +279,8 @@ step_timeout_min: 30          # a step running longer is killed and retried once
 fallback_on_error: true      # SP12: rate limits and network errors use the role's fallback (old key fallback_on_rate_limit is read)
 
 # token discipline
-skill.max_lines: 80
-skill.max_words: 400
+skill.max_lines: 150           # SP22: was 80; doctor --fix updates the old value
+skill.max_words: 1200          # SP22: was 400
 memory.compact_at_lines: 200
 memory.compactor: claude/haiku   # provider/model that compacts MEMORY.md
 review.diff_only: true
@@ -287,7 +288,7 @@ review.diff_only: true
 # providers: allow_api_key keeps API-key variables in worker environments;
 # user_config lets workers load your own hooks, plugins and MCP servers
 providers:
-  claude:      {allow_api_key: false, user_config: false}
+  claude:      {allow_api_key: false, user_config: false, permission: auto}   # SP22: auto | allowlist
   codex:       {allow_api_key: false, user_config: false}
   antigravity: {allow_api_key: false, user_config: false}
 
@@ -304,9 +305,8 @@ agents:
 
 # workflows: steps run in order; on_fail routes a failing verdict back and adds a loop
 workflows:
-  simple:   {steps: [plan, implement, review_code], on_fail: {review_code: implement}}
-  standard: {steps: [plan, review_plan, implement, review_code],
-             on_fail: {review_plan: plan, review_code: implement}}
+  simple:   {steps: [implement, review_code], on_fail: {review_code: implement}}   # SP22: plan and build in one session
+  standard: {steps: [implement, review_code], on_fail: {review_code: implement}}
   critical: {steps: [plan, review_plan, implement, review_code, security],
              on_fail: {review_plan: plan, review_code: implement, security: implement}}
 
@@ -334,7 +334,7 @@ Workflow names match `[a-z][a-z0-9_-]{0,30}`; a workflow holds each step once, a
 Steps map to roles: `plan` → planner, `review_plan` → plan-reviewer, `implement` → implementer, `review_code` → code-reviewer, `security` → security-reviewer, `run_tests` → test-runner (shell, no model), `docs` → doc-writer, `approve` → the user. A step whose role is switched off is skipped; if that role is `blocking`, the ticket fails with a message instead.
 
 - `loop` starts at 1. A failing verdict follows the step's `on_fail` edge and adds 1 to `loop`.
-- If a failing verdict arrives when `loop` already equals `loop_max`, the ticket goes to `needs_approval` (or `parked` when `loop_ask_at_cap: false`) instead of recirculating. `harness approve <id> [--loops N]` raises `loop_max` by N (default `loop_grant`), and the recirculation proceeds.
+- If a failing verdict arrives when `loop` already equals `loop_max`, `loop_at_cap` decides (SP22). `escalate` (the default): once per ticket, `loop_max` grows by `loop_grant` and the failing step's `on_fail` target runs in a fresh session, on the role's `escalate` model when one is set (`ticket.escalated`); the next cap parks the ticket (`in_queue/parked`, approval `loop_cap`). `park` parks at once; `ask` goes to `needs_approval`. A stall, or plan review out of rounds, takes the same path. `harness approve <id> [--loops N]` raises `loop_max` by N (default `loop_grant`) for a ticket waiting at the cap or parked there, and the recirculation proceeds.
 - Before every step, `tokens ≥ tokens_max` (empty: `tokens.per_ticket_max`) also sends the ticket to `needs_approval`. A step adds its input and output tokens; cache reads and writes are journaled only.
 - Review steps return schema-validated JSON: `{verdict: pass|fail, findings: [{severity, file, line, issue, fix}], summary}`. Each finding gets a fingerprint (normalised file plus issue text). The same fingerprint failing `stall_repeat` loops in a row → `stalled`. Planner and plan reviewer disagreeing beyond `plan.review_max` rounds → `stalled`; the same limit applies to plan-level reviews (`harness plan review`) and to tickets' `review_plan` steps.
 - Work steps reply `{summary, handoff, decisions}`; read (planning) steps reply `{summary, handoff, files, decisions}`. `files` (1–40 repo-relative paths, none absolute or climbing out) replace the ticket's `touches`; `decisions` (`decision`, `why`, `rejected`) go to the ticket's `## Decisions`, at most 3 per reply and 6 per ticket, near-duplicates dropped (SP16).
@@ -437,13 +437,13 @@ class Provider(Protocol):
 
 | Provider | New session | Resume | Notes |
 |---|---|---|---|
-| claude | `claude -p … --output-format stream-json --verbose --json-schema … --session-id <uuid>` (SP12; the last `result` event) | `--resume <id>` | permission profile → `--permission-mode` plus `--allowedTools`; workers skip the user's settings, plugins and MCP (`--setting-sources project,local --strict-mcp-config`); never `--bare` |
+| claude | `claude -p … --output-format stream-json --verbose --json-schema … --session-id <uuid>` (SP12; the last `result` event) | `--resume <id>` | permission profile → `--permission-mode` plus `--allowedTools`; editing steps use `--permission-mode auto` with an inline `autoMode.environment` naming the worktree when `providers.claude.permission: auto` (SP22), `acceptEdits` under `allowlist`; workers skip the user's settings, plugins and MCP (`--setting-sources project,local --strict-mcp-config`); never `--bare` |
 | codex | `codex exec --json --output-schema <file> -s <sandbox> …` | `codex exec resume --json --output-schema <file> -c sandbox_mode=… <id> "…"` | never `--ephemeral`; workers run with `--ignore-user-config`; full mapping in the SP3 spec §8 |
 | antigravity | `agy -p … --output-format stream-json --json-schema … --mode <mode>` (SP12; `init` carries the session, the last `result` event the output) | `--conversation <id>` | empty stdout with exit 0 is an `empty` error: recover from the transcript, otherwise fail |
 | gemini | — | — | removed: Antigravity replaces it (SP7 spec decision 15) |
 | shell | `project.test_cmd`, then `project.lint_cmd` | — | `run_tests` steps; both exit 0 = pass (SP12) |
 
-Errors: `auth` stops the ticket with "sign in to <cli> interactively"; `rate_limit` switches to the role's `fallback` when `fallback_on_error` is on, otherwise waits as `waiting_quota` until `retry_after`; `network` (SP12: connection resets, 5xx, DNS) resumes the session once, then switches to the fallback when `fallback_on_error` is on, otherwise fails; `timeout` retries once; `schema` retries once with a "return valid JSON" repair prompt; anything else → `failed`. A failure is one line naming the log and, for an editing step, the worktree and its changed files. A CLI that reports an error after returning a structured output that passes the schema has succeeded; its error is kept as a warning (SP12).
+Errors: `auth` stops the ticket with "sign in to <cli> interactively"; `model` (SP22: the CLI does not know the model) moves to the next fallback; `rate_limit` switches to the role's `fallback` when `fallback_on_error` is on, otherwise waits as `waiting_quota` until `retry_after`; `network` (SP12: connection resets, 5xx, DNS) resumes the session once, then switches to the fallback when `fallback_on_error` is on, otherwise fails; `timeout` retries once; `schema` retries once with a "return valid JSON" repair prompt; anything else → `failed`. A failure is one line naming the log and, for an editing step, the worktree and its changed files. A CLI that reports an error after returning a structured output that passes the schema has succeeded; its error is kept as a warning (SP12).
 
 ## 8. Skills
 
@@ -476,7 +476,7 @@ Every skill's step 0 runs `harness --version`. If the command is missing or is n
 
 - Valid Agent Skills frontmatter; `name` equals the folder name.
 - `description` starts with "Use when", lists triggers only (never the steps), and stays within 500 characters.
-- At most 80 lines and 400 words (`skill.max_lines`, `skill.max_words`); aim for 200 words.
+- At most 150 lines and 1,200 words (`skill.max_lines`, `skill.max_words`; SP22, was 80 and 400); installed skills aim for 200 words, role skills for what the work needs.
 - Every `harness …` command a skill mentions exists in the CLI, so skills and CLI cannot drift apart.
 - References sit one level deep and are named by their trigger, e.g. "read `references/importance.md` when assigning importance".
 - Each step ends on a checkable condition; output shapes are given as templates, not as lists of don'ts.
