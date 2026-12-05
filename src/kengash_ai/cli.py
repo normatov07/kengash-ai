@@ -13,16 +13,18 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
 
+import click
 import typer
 
 from kengash_ai import __version__, scheduler
-from kengash_ai.model import Folder, KengashError, NeedsUser, PlanMode, UserError
+from kengash_ai.model import Folder, KengashError, Mode, NeedsSetup, NeedsUser, PlanMode, UserError
 from kengash_ai.ops import (
     activity,
     agent_config,
     changes,
     compaction,
     conductors,
+    configure,
     controls,
     evals,
     harvest,
@@ -123,22 +125,48 @@ def _emit_link(verb: str, result: projects.InitResult) -> None:
         typer.echo(f"warning: {warning}")
 
 
+MODES: tuple[Mode, ...] = ("solo", "lead", "team")
+
+
+def _interactive() -> bool:
+    return sys.stdin.isatty()
+
+
+def _ask_mode() -> Mode:
+    typer.echo("How should agents work on this project?")
+    typer.echo("  1) Solo: one session does every ticket, one at a time (recommended, cheapest)")
+    typer.echo("  2) Lead: one session leads; helpers work tickets in parallel")
+    typer.echo("  3) Team: a background worker per step, many in parallel")
+    choice: int = typer.prompt("Choose", type=click.IntRange(1, 3), default=1)
+    return MODES[choice - 1]
+
+
 @app.command()
 def init(
     path: Annotated[
         Path | None, typer.Argument(help="A folder inside the project; default: current folder.")
     ] = None,
+    mode: Annotated[
+        Mode | None, typer.Option("--mode", help="How agents work: solo, lead or team.")
+    ] = None,
     as_json: AsJson = False,
 ) -> None:
     """Register a project and link its .kengash folder to the store."""
+    here = path or Path.cwd()
     with _errors():
-        result = projects.init_project(path or Path.cwd())
+        if mode is None and not as_json and _interactive() and not workspace.registered(here):
+            mode = _ask_mode()
+        result = projects.init_project(here, mode=mode)
     if as_json:
         _emit_json(result)
     elif result.created:
         _emit_link("initialized", result)
+        if mode is None and not _interactive():
+            typer.echo(
+                f"mode: {result.mode} (change: kengash settings set mode team, or in the UI)"
+            )
     else:
-        typer.echo(f"ok {result.slug}: already initialized")
+        typer.echo(f"ok {result.slug}: already initialized (mode: {result.mode})")
         for warning in result.warnings:
             typer.echo(f"warning: {warning}")
 
@@ -247,6 +275,27 @@ def settings_show(project: Project = None, as_json: AsJson = False) -> None:
         else:
             text = workspace.settings_yaml(project, Path.cwd())
     typer.echo(text, nl=False)
+
+
+@settings_app.command("set")
+def settings_set(
+    key: Annotated[str, typer.Argument(help="Dotted key, e.g. mode or loop_max.critical.")],
+    value: Annotated[str, typer.Argument(help="The value, read as YAML.")],
+    project: Project = None,
+    global_: Annotated[
+        bool, typer.Option("--global", help="Set the user's defaults, not one project.")
+    ] = False,
+    by: By = "unknown",
+) -> None:
+    """Set one setting for a project (default: the one containing this folder) or globally."""
+    with _errors():
+        if global_ and project is not None:
+            raise UserError("use --project or --global, not both")
+        slug = None if global_ else project or workspace.resolve_slug(None, Path.cwd())
+        if slug is None and not global_:
+            raise NeedsSetup("not a kengash project; run: kengash init, or use --global")
+        configure.set_one(key, value, project=slug, by=by)
+    typer.echo(f"set {key}: {value} ({slug or 'global'})")
 
 
 @settings_app.command("get")

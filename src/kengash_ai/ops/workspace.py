@@ -54,6 +54,12 @@ def resolve_slug(project: str | None, cwd: Path, paths: StorePaths | None = None
     return worktree_owner(registry, here)
 
 
+def registered(path: Path, paths: StorePaths | None = None) -> bool:
+    """Whether `path` is inside a registered project (or one of its worktrees)."""
+    paths = paths or StorePaths.default()
+    return paths.registry.exists() and resolve_slug(None, path, paths) is not None
+
+
 def scope_for(
     project: str | None, all_: bool, cwd: Path, paths: StorePaths | None = None
 ) -> str | None:
