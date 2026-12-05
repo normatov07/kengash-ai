@@ -60,7 +60,7 @@ def test_a_ticket_goes_from_ready_to_merged(
     )
     waited = runner.invoke(app, ["wait", "--timeout", "60"])
     assert waited.exit_code == 0
-    assert waited.stdout.startswith("7b55e0c1 in_process/awaiting_merge loop 2/3")
+    assert waited.stdout.splitlines()[1].startswith("7b55e0c1 in_process/awaiting_merge loop 2/3")
     merged = runner.invoke(app, ["merge", "7b55e0c1"])
     assert merged.stdout == "merged 7b55e0c1: 2 commits into main\n"
     worktree = lifecycle_repo.worktree.resolve()

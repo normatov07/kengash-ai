@@ -20,6 +20,7 @@ class ProjectStatus:
 @dataclass
 class Board:
     projects: list[ProjectStatus]
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
 
 def board(project: str | None = None) -> Board:

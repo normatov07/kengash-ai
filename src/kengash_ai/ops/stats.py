@@ -59,6 +59,7 @@ class Stats:
     gates: dict[str, int] = field(default_factory=dict)  # cause → how many
     quota_minutes: int = 0  # steps waiting for a subscription limit, added up
     lead: LeadTime = field(default_factory=LeadTime)
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
     @property
     def mean_workers(self) -> float:

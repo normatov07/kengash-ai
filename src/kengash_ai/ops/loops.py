@@ -41,6 +41,7 @@ class LoopStatus:
     leases: list[LeaseView]
     loop_start: str
     relay: list[str] = field(default_factory=list)
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
 
 def views(paths: StorePaths, me: Conductor | None) -> list[LeaseView]:

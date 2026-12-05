@@ -556,9 +556,19 @@ Every = Annotated[
         "--project",
         "-p",
         callback=_project,
-        help="Only this project (name or folder); default: every project.",
+        help=(
+            "Only this project (name or folder); default: the project of the current "
+            "folder, else every project."
+        ),
     ),
 ]
+AllProjects = Annotated[bool, typer.Option("--all", "-A", help="Every project, even inside one.")]
+
+
+def _scope(project: str | None, all_: bool) -> tuple[str | None, str]:
+    """What a command covers (SP23): the slug or None for every project, and the first line
+    of its text output."""
+    return workspace.scoped(project, all_, Path.cwd())
 
 
 def _capped(lines: list[str], command: str, limit: int = MAX_LINES) -> list[str]:
@@ -716,10 +726,12 @@ def ticket_move(
 
 
 @app.command("status")
-def show_status(project: Every = None, as_json: AsJson = False) -> None:
+def show_status(project: Every = None, all_: AllProjects = False, as_json: AsJson = False) -> None:
     """Board summary: tickets per folder for each project, then gates waiting on the user."""
     with _errors():
-        board = status.board(project)
+        scope, label = _scope(project, all_)
+        board = status.board(scope)
+        board.scope = scope or "all"
     if as_json:
         _emit_json(board)
         return
@@ -735,15 +747,18 @@ def show_status(project: Every = None, as_json: AsJson = False) -> None:
     ]
     if not lines:
         lines = ["no projects; run: kengash init"]
-    for line in _capped(lines, "kengash status --json"):
+    typer.echo(label)
+    for line in _capped(lines, "kengash status --json", MAX_LINES - 1):
         typer.echo(line)
 
 
 @app.command("next")
-def show_next(project: Every = None, as_json: AsJson = False) -> None:
+def show_next(project: Every = None, all_: AllProjects = False, as_json: AsJson = False) -> None:
     """Tickets that can start now, in the order to start them."""
     with _errors():
-        found = queue.next_tickets(project)
+        scope, label = _scope(project, all_)
+        found = queue.next_tickets(scope)
+        found.scope = scope or "all"
     if as_json:
         _emit_json(found)
         return
@@ -752,22 +767,27 @@ def show_next(project: Every = None, as_json: AsJson = False) -> None:
         for item in found.runnable
     ] or [_nothing_runnable(found)]
     lines += [_stuck_line(item) for item in found.stuck]
-    for line in _capped(lines, "kengash next --json"):
+    typer.echo(label)
+    for line in _capped(lines, "kengash next --json", MAX_LINES - 1):
         typer.echo(line)
 
 
 @app.command("stats")
 def show_stats(
     project: Every = None,
+    all_: AllProjects = False,
     days: Annotated[int, typer.Option("--days", min=1, help="How many days back.")] = 7,
     as_json: AsJson = False,
 ) -> None:
     """What runs cost and what they bought: parallelism, first-pass rate, tokens, gates."""
     with _errors():
-        found = stats.report(project, days)
+        scope, label = _scope(project, all_)
+        found = stats.report(scope, days)
+        found.scope = scope or "all"
     if as_json:
         _emit_json(found)
         return
+    typer.echo(label)
     busy = ", ".join(f"{n} workers {m} min" for n, m in found.minutes.items()) or "none"
     typer.echo(f"parallel: mean {found.mean_workers:.2f} workers when busy ({busy})")
     per = f", {found.tokens // found.merged:,} tokens per merged ticket" if found.merged else ""
@@ -960,6 +980,7 @@ app.add_typer(loop_app, name="loop")
 @loop_app.command("claim")
 def loop_claim(
     project: Every = None,
+    all_: AllProjects = False,
     take_over: Annotated[
         bool, typer.Option("--take-over", help="End another conductor's loop on this scope.")
     ] = False,
@@ -967,8 +988,9 @@ def loop_claim(
 ) -> None:
     """Take the loop for this conductor; exit 6 while another loop covers the scope."""
     with _errors():
-        result = loops.claim(project, take_over=take_over)
-    _emit(result, as_json, _watched(f"loop claimed: {result.scope}", result.watch))
+        scope, label = _scope(project, all_)
+        result = loops.claim(scope, take_over=take_over)
+    _emit(result, as_json, f"{label}\n" + _watched(f"loop claimed: {result.scope}", result.watch))
 
 
 @loop_app.command("release")
@@ -986,15 +1008,18 @@ def loop_release(
 
 
 @loop_app.command("status")
-def loop_status(project: Every = None, as_json: AsJson = False) -> None:
+def loop_status(project: Every = None, all_: AllProjects = False, as_json: AsJson = False) -> None:
     """Live loops on the scope, then its loop_start (ask or auto)."""
     with _errors():
-        result = loops.status(project)
+        scope, label = _scope(project, all_)
+        result = loops.status(scope)
+        result.scope = scope or "all"
     if as_json:
         _emit_json(result)
         return
+    typer.echo(label)
     lines = [view.line for view in result.leases] or ["no loop running"]
-    for line in _capped(lines, "kengash loop status --json", MAX_LINES - 1):
+    for line in _capped(lines, "kengash loop status --json", MAX_LINES - 2):
         typer.echo(line)
     typer.echo(f"loop_start: {result.loop_start}")
     if result.relay:
@@ -1004,6 +1029,7 @@ def loop_status(project: Every = None, as_json: AsJson = False) -> None:
 @app.command("wait")
 def wait(
     project: Every = None,
+    all_: AllProjects = False,
     timeout: Annotated[
         float,
         typer.Option("--timeout", min=0, help="Seconds before giving up (exit 3) with progress."),
@@ -1013,22 +1039,27 @@ def wait(
     """Block until a ticket or a plan review needs the conductor; `idle` when nothing runs;
     on a timeout, one progress line per running ticket."""
     with _errors():
-        result = waiting.wait(project, timeout=timeout)
+        scope, label = _scope(project, all_)
+        result = waiting.wait(scope, timeout=timeout)
+        result.scope = scope or "all"
     if as_json:
         _emit_json(result)
     elif result.events:
+        typer.echo(label)
         # the cursor has moved past every event: capped lines point at `status`, which lists
         # open gates, and queued tickets fold into one line (SP11 final review)
         gates = [event for event in result.events if event.status != "queued"]
         queued = len(result.events) - len(gates)
         tail = [f"queued: {_plural(queued, 'ticket')} ready; run: kengash next"] if queued else []
         lines = _capped(
-            [_wait_line(event) for event in gates], "kengash status", MAX_LINES - len(tail)
+            [_wait_line(event) for event in gates], "kengash status", MAX_LINES - 1 - len(tail)
         )
         for line in [*lines, *tail]:
             typer.echo(line)
-    elif result.idle:
-        typer.echo("idle")
+    else:
+        typer.echo(label)
+        if result.idle:
+            typer.echo("idle")
     if result.timed_out:
         if not as_json:
             lines = [progress.line(item) for item in result.progress]
@@ -1041,6 +1072,7 @@ def wait(
 @app.command("ps")
 def show_running(
     project: Every = None,
+    all_: AllProjects = False,
     one_line: Annotated[
         bool, typer.Option("--line", help="One short line, for a status bar.")
     ] = False,
@@ -1048,14 +1080,16 @@ def show_running(
 ) -> None:
     """What every running worker is doing: step, CLI, elapsed, activity, changed files."""
     with _errors():
-        found = progress.snapshot(project)
+        scope, label = _scope(project, all_)
+        found = progress.snapshot(scope)
     if as_json:
         typer.echo(json.dumps([dataclasses.asdict(item) for item in found], indent=2))
     elif one_line:
         typer.echo(progress.short(found))
     else:
         lines = [progress.line(item) for item in found] or ["nothing running"]
-        for line in _capped(lines, "kengash ps --json"):
+        typer.echo(label)
+        for line in _capped(lines, "kengash ps --json", MAX_LINES - 1):
             typer.echo(line)
 
 
@@ -1091,22 +1125,27 @@ def show_logs(
 @app.command("watch")
 def watch_board(
     project: Every = None,
+    all_: AllProjects = False,
     once: Annotated[bool, typer.Option("--once", help="Print one snapshot and exit.")] = False,
     as_json: AsJson = False,
 ) -> None:
     """One live screen: loops, slots and tokens, running workers, what needs you, the latest
     actions; refreshed every 2 s until Ctrl-C."""
     with _errors():
+        scope, label = _scope(project, all_)
         if as_json:
-            _emit_json(watching.snapshot(project))
+            board = watching.snapshot(scope)
+            board.scope = scope or "all"
+            _emit_json(board)
             return
         if once or not sys.stdout.isatty():
-            for line in watching.lines(watching.snapshot(project)):
+            typer.echo(label)
+            for line in watching.lines(watching.snapshot(scope)):
                 typer.echo(line)
             return
-        _viewer(f"kg watch {project}" if project else "kg watch")
-        with watching.viewing(f"watch-{project or 'all'}"):
-            _live_board(project)
+        _viewer(f"kg watch {scope}" if scope else "kg watch")
+        with watching.viewing(f"watch-{scope or 'all'}"):
+            _live_board(scope)
 
 
 def _live_board(project: str | None) -> None:

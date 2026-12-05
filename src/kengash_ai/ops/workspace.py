@@ -54,6 +54,42 @@ def resolve_slug(project: str | None, cwd: Path, paths: StorePaths | None = None
     return worktree_owner(registry, here)
 
 
+def scope_for(
+    project: str | None, all_: bool, cwd: Path, paths: StorePaths | None = None
+) -> str | None:
+    """The slug a command covers (SP23 spec): `project` as is; `all_` every project (None);
+    else the registered repo, subfolder or worktree holding `cwd`, else every project."""
+    if project is not None and all_:
+        raise UserError("use --project or --all, not both")
+    if all_:
+        return None
+    paths = paths or StorePaths.default()
+    if project is not None:
+        return resolve_slug(project, cwd, paths)
+    if not paths.registry.exists():
+        return None
+    return resolve_slug(None, cwd, paths)
+
+
+def scope_label(paths: StorePaths, scope: str | None) -> str:
+    """The first line of a scoped command's text output."""
+    if scope is not None:
+        return f"scope: {scope}"
+    count = len(load_registry(paths).projects) if paths.registry.exists() else 0
+    return f"scope: all ({_plural(count)})"
+
+
+def scoped(project: str | None, all_: bool, cwd: Path) -> tuple[str | None, str]:
+    """`scope_for` and its `scope_label`, over the user's store."""
+    paths = StorePaths.default()
+    scope = scope_for(project, all_, cwd, paths)
+    return scope, scope_label(paths, scope)
+
+
+def _plural(count: int) -> str:
+    return f"{count} project" + ("" if count == 1 else "s")
+
+
 def project_slug(value: str, cwd: Path, paths: StorePaths | None = None) -> str:
     """A `--project` value as a slug (SP9 spec decision 1): a registered slug as is, else a
     folder inside a registered repo, the deepest repo when registered repos nest."""

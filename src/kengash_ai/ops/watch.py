@@ -61,6 +61,7 @@ class Board:
     gates: list[GateRow] = field(default_factory=list)
     feed: list[tuple[str, activity.Activity]] = field(default_factory=list)  # (ticket, action)
     stuck: list[queue.Stuck] = field(default_factory=list)  # SP18 spec §3.8
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
 
 def disabled(env: Mapping[str, str] | None = None) -> bool:

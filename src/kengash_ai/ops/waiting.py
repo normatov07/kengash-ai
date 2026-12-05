@@ -54,6 +54,7 @@ class WaitResult:
     idle: bool = False
     timed_out: bool = False
     progress: list[progress_ops.Progress] = field(default_factory=list)  # on a timeout (SP12)
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
 
 def dead_workers(paths: StorePaths) -> list[WorkerRecord]:

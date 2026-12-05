@@ -43,6 +43,7 @@ class Queue:
     gates: int = 0
     paused: int = 0
     stuck: list[Stuck] = field(default_factory=list)
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
 
 def stuck(docs: Mapping[str, Doc[Ticket]], slug: str) -> list[Stuck]:
