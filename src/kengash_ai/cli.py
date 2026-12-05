@@ -36,9 +36,11 @@ from kengash_ai.ops import (
     queue,
     relay,
     reviews,
+    session,
     skills,
     stats,
     status,
+    thread,
     tickets,
     ui_server,
     waiting,
@@ -850,8 +852,9 @@ def show_stats(
             f"quota {share['quota']}%, other {share['other']}%"
         )
     for row in found.models:
+        cli, tokens = (f"{row.cli} (session)", "-") if row.session else (row.cli, f"{row.tokens:,}")
         typer.echo(
-            f"implementer {row.cli}: {row.runs} runs, {row.tokens:,} tokens, "
+            f"implementer {cli}: {row.runs} runs, {tokens} tokens, "
             f"next review passed {row.passed} of {row.reviewed}"
         )
     gates = ", ".join(f"{n} {cause}" for cause, n in found.gates.items()) or "none"
@@ -987,6 +990,88 @@ def stop_ticket(
         typer.echo(json.dumps({"id": ticket_id, "status": status_now}))
         return
     typer.echo(f"ticket {ticket_id} stopped")
+
+
+Claim = Annotated[str, typer.Option("--claim", help="The key `kengash take` printed.")]
+
+
+@app.command("take")
+def take(
+    ticket_id: Annotated[
+        str | None, typer.Argument(help="Ticket id; default: the first one `next` offers.")
+    ] = None,
+    project: Every = None,
+    all_: AllProjects = False,
+    take_over: Annotated[
+        bool, typer.Option("--take-over", help="Take it from a live session that holds it.")
+    ] = False,
+    as_json: AsJson = False,
+) -> None:
+    """Take a solo or lead ticket's step into this session and print its brief (SP23)."""
+    with _errors():
+        scope = project if ticket_id is not None else _scope(project, all_)[0]
+        taken = session.take(ticket_id, project=scope, take_over=take_over)
+    if as_json:
+        _emit_json(taken)
+    elif taken.next == "wait":
+        typer.echo(f"wait: {taken.id} {taken.step} runs on a worker")
+    else:
+        typer.echo(taken.brief)
+
+
+@app.command("done")
+def done(ticket_id: TicketId, claim: Claim, project: Only = None, as_json: AsJson = False) -> None:
+    """Hand a taken step's JSON reply (stdin) back; checks, commit and the next step run in
+    a detached job."""
+    with _errors():
+        result = session.done(ticket_id, claim=claim, reply=_stdin("reply"), project=project)
+    if as_json:
+        _emit_json(result)
+    else:
+        typer.echo(f"{result.id} {result.detail}")
+
+
+@app.command("release")
+def release(ticket_id: TicketId, claim: Claim, project: Only = None) -> None:
+    """Give a taken step back; any session can take it."""
+    with _errors():
+        typer.echo(session.release(ticket_id, claim=claim, project=project))
+
+
+@app.command("thread")
+def show_thread(
+    ticket_id: TicketId,
+    open_only: Annotated[
+        bool, typer.Option("--open", help="Only the entries of unresolved findings.")
+    ] = False,
+    project: Only = None,
+    as_json: AsJson = False,
+) -> None:
+    """A ticket's review thread: findings, verdicts, replies, comments and rulings."""
+    with _errors():
+        found = session.thread_of(ticket_id, project=project, open_only=open_only)
+    if as_json:
+        entries = [entry.model_dump(mode="json") for entry in found.entries]
+        typer.echo(json.dumps({"id": found.id, "project": found.project, "entries": entries}))
+        return
+    for line in found.lines:
+        typer.echo(line)
+
+
+@app.command("comment")
+def comment(
+    ticket_id: TicketId,
+    text: Annotated[str, typer.Argument(help="What to say, one paragraph.")],
+    to: Annotated[
+        str, typer.Option("--to", help="The role it is for; default: the current step's.")
+    ] = "",
+    project: Only = None,
+    by: By = "user",
+) -> None:
+    """Add a comment to a ticket's thread; the next prompt of its role shows it."""
+    with _errors():
+        entry = thread.comment(ticket_id, text, to=to, project=project, by=by)
+    typer.echo(f"comment #{entry.n} on {ticket_id}" + (f" to {entry.to}" if entry.to else ""))
 
 
 @app.command("pause")
@@ -1702,14 +1787,21 @@ def skills_show(
         str | None,
         typer.Option("--agent", help="claude, codex or antigravity; default: the calling agent."),
     ] = None,
+    role: Annotated[
+        bool, typer.Option("--role", help="A role skill, e.g. implement, as a worker gets it.")
+    ] = False,
+    project: Only = None,
 ) -> None:
     """Print a skill as installed for the calling agent: how one skill hands over to the next."""
     with _errors():
-        text = skills.show(
-            name,
-            agent=agent or conductors.conductor().agent,
-            cli_name=skills.invoked_name(sys.argv[0]),
-        )
+        if role:
+            text = skills.show_role(name, project)
+        else:
+            text = skills.show(
+                name,
+                agent=agent or conductors.conductor().agent,
+                cli_name=skills.invoked_name(sys.argv[0]),
+            )
     typer.echo(text, nl=False)
 
 

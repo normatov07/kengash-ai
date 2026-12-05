@@ -476,7 +476,7 @@ def test_commit_hook_turn_survives_a_network_error(engine: Engine, fake_clis: Fa
 
 def test_running_log_follows_each_attempt_and_clears(engine: Engine, fake_clis: FakeClis) -> None:
     seen: list[str] = []
-    real = steps._next_log
+    real = steps.next_log
 
     def spy(job: steps.Job) -> Path:
         path = real(job)
@@ -484,7 +484,7 @@ def test_running_log_follows_each_attempt_and_clears(engine: Engine, fake_clis: 
         seen.append(running.log.name if running else "")
         return path
 
-    steps._next_log = spy
+    steps.next_log = spy
     try:
         fake_clis.queue("claude", fixture="claude/work_resume.json")
         fake_clis.queue("codex", stdout=_codex_cut(), exit=1)
@@ -492,7 +492,7 @@ def test_running_log_follows_each_attempt_and_clears(engine: Engine, fake_clis: 
         fake_clis.queue("claude", fixture="claude/auth_error.json")
         steps.run_job("7b55e0c1", steps=2)
     finally:
-        steps._next_log = real
+        steps.next_log = real
     assert seen[-1] == f"{engine.ticket_id}-{len(seen)}.out"
     assert runtime.load_ticket_state(engine.paths, engine.ticket_id).running is None
 

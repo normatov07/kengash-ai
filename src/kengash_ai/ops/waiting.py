@@ -70,11 +70,12 @@ def dead_workers(paths: StorePaths) -> list[WorkerRecord]:
 
 def check_workers(paths: StorePaths, *, fix: bool = True) -> list[str]:
     """Ids of the jobs whose worker died; with `fix`, each running ticket fails "worker
-    died", and a dead plan-review or compaction job is dropped (its slot freed)."""
+    died" (a ticket whose `done` job died too, so `take` can claim it again), and a dead
+    plan-review or compaction job is dropped (its slot freed)."""
     dead = dead_workers(paths)
     if fix:
         for record in dead:
-            if record.job == "ticket":
+            if record.job in ("ticket", "done"):  # a dead `done` job: a session takes it again
                 steps.fail_ticket(paths, record.project, record.id, "worker died")
             else:
                 jobs.died(paths, record)

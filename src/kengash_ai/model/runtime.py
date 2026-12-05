@@ -75,7 +75,7 @@ class WorkerRecord(_Runtime):
     id: str
     project: str
     pid: int
-    job: Literal["ticket", "plan-review", "compact", "harvest"] = "ticket"
+    job: Literal["ticket", "plan-review", "compact", "harvest", "done"] = "ticket"
     step: str | None = None
     started: datetime = Field(default_factory=utc_now)
     heartbeat: datetime = Field(default_factory=utc_now)
@@ -129,6 +129,7 @@ class TicketState(_Runtime):
     thread_seen: dict[str, int] = Field(default_factory=dict)  # role → last thread entry shown
     prior_attempts: int = 0  # set for an escalation round's fresh session (SP23)
     worker_round: bool = False  # a solo ticket's escalation round runs on a worker (SP23)
+    session_turns: int = 0  # check failures handed back to the session this step (SP23)
 
 
 class RelayIntent(_Runtime):

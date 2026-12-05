@@ -222,7 +222,7 @@ def approve_ticket(
                 if resolved.kind_of(decision.step) == "edit":
                     state.prior_attempts = ticket.loop - 1
             ticket.status = lifecycle.step_status(resolved, decision.step)
-            if _clash(paths, slug, resolved, ticket, decision.step) is not None:
+            if path_clash(paths, slug, resolved, ticket, decision.step) is not None:
                 ticket.status = WAITING_PATHS  # its job takes the paths when free (SP16)
         elif isinstance(decision, workflow.Halt):
             ticket.status = decision.status
@@ -373,7 +373,7 @@ def resume(project: str | None, *, by: str) -> Resumed:
     return Resumed([started.id for started in result.started], result.skipped)
 
 
-def _clash(
+def path_clash(
     paths: StorePaths, slug: str, resolved: Settings, ticket: Ticket, step: str
 ) -> str | None:
     """The path holder a ticket starting at `step` would overlap: only a start in the editing
@@ -434,7 +434,7 @@ def _claim(
         else:
             halt = decision.decision
             return _Skip(halt.reason if isinstance(halt, workflow.Halt) else "every step passed")
-        clash = _clash(paths, slug, resolved, ticket, step)
+        clash = path_clash(paths, slug, resolved, ticket, step)
         # a session runs the step, unless it is a solo escalation round (SP23 spec §6.4)
         session = lifecycle.session_step(resolved, ticket, step) and not state.worker_round
         if session and not handover:

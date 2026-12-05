@@ -139,6 +139,21 @@ def show(name: str, *, agent: str, cli_name: str) -> str:
     return "".join(parts)
 
 
+def show_role(name: str, project: str | None) -> str:
+    """A role skill's body for a session that runs the role itself (SP23 spec §6.3): the
+    project's, the defaults' or the package's, as a worker gets it."""
+    paths = StorePaths.default()
+    path = role_file(paths, project, name)
+    if path is None:
+        known = ", ".join(skill for skill, _ in role_skills(paths, project))
+        raise UserError(f"unknown role skill: {name}; known: {known}")
+    text = path.read_text(encoding="utf-8")
+    try:
+        return split_frontmatter(text)[1].lstrip()
+    except UserError:
+        return text  # a hand-written file without frontmatter
+
+
 def spelling_for(agent: str) -> str | None:
     """How `agent` types another kengash skill: Codex `$kengash-<name>`; claude and agy
     load the plugin, so None keeps `/kengash:<name>`."""

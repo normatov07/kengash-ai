@@ -6,7 +6,7 @@ Pydantic schemas and error types that every other unit shares. No I/O and no imp
 
 ## Interface
 
-- SP23: `Mode` (solo, lead, team), `Settings.mode` (default team), `Ticket.mode` (None: the project setting); `Finding.id|why`, `FindingVerdict`, `FindingReply`, `ReviewOutput.verdicts|comment`, `WorkOutput.replies|comment` (older outputs without them parse; the JSON schemas require them, agents send `[]` and `""`); `ThreadEntry` and `EntryKind` (`threads/<id8>.jsonl`, unknown fields ignored); `SessionHold` (a conductor-held session: ticket, project, key, pid, agent, command, step, since); `TicketState.thread_seen|prior_attempts|worker_round`, approval `dispute`; `LoopLease.projects`.
+- SP23: `Mode` (solo, lead, team), `Settings.mode` (default team), `Ticket.mode` (None: the project setting); `Finding.id|why`, `FindingVerdict`, `FindingReply`, `ReviewOutput.verdicts|comment`, `WorkOutput.replies|comment` (older outputs without them parse; the JSON schemas require them, agents send `[]` and `""`); `ThreadEntry` and `EntryKind` (`threads/<id8>.jsonl`, unknown fields ignored); `SessionHold` (a conductor-held session: ticket, project, key, pid, agent, command, step, since); `TicketState.thread_seen|prior_attempts|worker_round|session_turns` (check failures handed back to a session this step), approval `dispute`; `WorkerRecord.job` `done` (a session's reply being checked, committed and routed); `LoopLease.projects`.
 - `Agent.escalate`; `TicketInput.provides` (SP20).
 - `ProjectCommands.generate_cmd`, `.commands`, `.allowed`; `Merge.conflict_turns`; `TicketState.conflicts`, `.conflict_turns`; `StepRequest.commands` (SP19).
 - `HarvestOutput`/`HarvestFact`, output kind `harvest`; `HarvestEntry`, `HarvestCursors`; `TicketInput.needs`; `memory.harvest` (SP18).
@@ -69,3 +69,4 @@ Pydantic schemas and error types that every other unit shares. No I/O and no imp
 - 2026-12-04: `Settings.loop_at_cap` (escalate | ask | park, default escalate; `loop_ask_at_cap: false` alone still parks) and `TicketState.escalated` (SP22).
 - 2026-12-04: run modes, review-thread entries, verdicts and replies, session holds, lease projects (SP23).
 - 2026-12-05: a failing `ReviewOutput` may name no new finding when one of its verdicts is `not_addressed` (SP23).
+- 2026-12-05: `TicketState.session_turns`, `WorkerRecord.job` `done` (SP23).

@@ -129,6 +129,7 @@ class Ran:
     checked: str | None = None  # the summary of in-step checks whose last run passed (SP15)
     hook_repaired: bool = False  # a commit-hook repair turn changed files after the checks
     steered: int = 0  # corrections this step needed (SP17 spec §3.1)
+    by: str = "worker"  # or `session`: a conductor's session ran it (SP23)
 
 
 def run_job(
@@ -195,11 +196,13 @@ def fail_ticket(
     tokens: int = 0,
 ) -> str:
     """Mark a running ticket failed, adding `tokens` its failed calls used; a ticket at a
-    gate or outside in_process keeps its status. Returns the ticket's status afterwards."""
+    gate, waiting for a session or outside in_process keeps its status. Returns the ticket's
+    status afterwards."""
     with locked(project_lock(paths, slug)):
         doc = _load(paths, slug, ticket_id)
         ticket = doc.meta
-        if ticket.folder is not Folder.in_process or ticket.sub_status in GATES:
+        waits = ticket.sub_status in GATES or ticket.status == lifecycle.SESSION
+        if ticket.folder is not Folder.in_process or waits:
             return ticket.status
         ticket.tokens += tokens
         event = _set_status(paths, slug, doc, "in_process/failed", reason, kind=kind)
@@ -602,7 +605,7 @@ def _prepare(job: Job, ready: Ready, pick: agents.Pick, *, fresh: bool = False) 
     if pick.provider == "claude" and not resume:
         session_id = str(uuid4())  # known before the step ends, so a killed step can resume
     start = gitops.head(job.worktree) if resolved.kind_of(step) == "edit" else None
-    log = _next_log(job)
+    log = next_log(job)
 
     def started(doc: Doc[Ticket], state: TicketState) -> None:
         state.running = Running(role=role, provider=pick.provider, model=pick.model, log=log)
@@ -631,7 +634,7 @@ def _prepare(job: Job, ready: Ready, pick: agents.Pick, *, fresh: bool = False) 
     return _request(job, ready, pick, session_id=session_id, resume=resume, log=log)
 
 
-def _memory(job: Job, ticket: Ticket) -> str:
+def memory_digest(job: Job, ticket: Ticket) -> str:
     """The memory digest for a new session; "" when the store cannot give one."""
     try:
         return memory.digest(job.paths, job.slug, root=job.worktree, touches=ticket.touches)
@@ -670,7 +673,7 @@ def _keep_session(job: Job, step: str, pick: agents.Pick, session_id: str) -> No
 
 
 def _resume(job: Job, request: StepRequest, result: StepResult, prompt: str) -> StepRequest:
-    return calls.resume(request, result, prompt, _next_log(job))
+    return calls.resume(request, result, prompt, next_log(job))
 
 
 def _wrap_s(ready: Ready) -> int:
@@ -693,11 +696,11 @@ def _after_timeout(job: Job, ready: Ready, request: StepRequest, result: StepRes
 
 
 def _again(job: Job, request: StepRequest, result: StepResult | None = None) -> StepRequest:
-    return calls.again(request, result, _next_log(job))
+    return calls.again(request, result, next_log(job))
 
 
 def _repair(job: Job, request: StepRequest, result: StepResult, problem: str) -> StepRequest:
-    return calls.repair(request, result, problem, _next_log(job))
+    return calls.repair(request, result, problem, next_log(job))
 
 
 def _fallback(job: Job, ready: Ready, pick: agents.Pick, tried: set[str]) -> agents.Pick | None:
@@ -735,7 +738,7 @@ def _wait_quota(job: Job, ready: Ready, result: StepResult) -> None:
     _update(job, ready.step, lambda doc, state: _status(doc, step_status))
 
 
-def _next_log(job: Job) -> Path:
+def next_log(job: Job) -> Path:
     """Count one more CLI call for the ticket and name its raw-output file."""
     with locked(project_lock(job.paths, job.slug)):
         state = runtime.load_ticket_state(job.paths, job.ticket_id)
@@ -765,8 +768,8 @@ def _request(
     review = resolved.kind_of(step) == "review"
     told = prompts.instruction(resolved, step)
     diff_stat = gitops.diff(job.worktree, job.base, stat=True) if review else ""
-    feedback = _feedback(resolved, step, ready.state.sent_back)
-    talk, prior = ("", 0) if pick.provider == "shell" else _thread_block(job, ready, pick.role)
+    told_back = feedback(resolved, step, ready.state.sent_back)
+    talk, prior = ("", 0) if pick.provider == "shell" else thread_block(job, ready, pick.role)
     if resume:
         seen = ready.state.seen.get(pick.role)
         changed = _changed_since(job, seen)
@@ -778,7 +781,7 @@ def _request(
             diff_stat=diff_stat,
             instruction=told,
             review=review,
-            feedback=feedback,
+            feedback=told_back,
             changed=changed,
             thread=talk,
             review_scope=changed if rereview else None,
@@ -788,13 +791,13 @@ def _request(
         prompt = prompts.new_prompt(
             ticket,
             sections,
-            _goal(job, ticket),
+            goal(job, ticket),
             role=pick.role,
             step=step,
             diff_stat=diff_stat,
             instruction=told,
-            feedback=feedback,
-            memory=_memory(job, ticket),
+            feedback=told_back,
+            memory=memory_digest(job, ticket),
             review=review,
             thread=talk,
             prior_attempts=prior,
@@ -836,7 +839,7 @@ def _request(
     )
 
 
-def _thread_block(job: Job, ready: Ready, role: str) -> tuple[str, int]:
+def thread_block(job: Job, ready: Ready, role: str) -> tuple[str, int]:
     """The thread's open findings and what is new to `role`, for its prompt, and the prior
     attempts an escalation's prompt names; the entries shown are marked seen and the
     escalation's note is spent (SP23 spec §6.7). A retry or fallback of the step shows the
@@ -907,7 +910,7 @@ def _check_and_fix(job: Job, ready: Ready, ran: Ran) -> None:
     turns = resolved.checks.turns
     shell = adapters.get("shell", runtime=job.paths.runtime)
     for turn in range(turns + 1):
-        log = _next_log(job)
+        log = next_log(job)
         _set_running(job, step, Running(role="test-runner", provider="shell", log=log))
         before = set(gitops.untracked_files(job.worktree))
         with checks.turn(job.paths, resolved):
@@ -1020,7 +1023,7 @@ def _reused(job: Job, ready: Ready, pick: agents.Pick) -> StepResult | None:
     return StepResult(output=ReviewOutput(verdict="pass", summary=summary, findings=[]))
 
 
-def _feedback(resolved: Settings, step: str, sent: SentBack | None) -> prompts.Feedback:
+def feedback(resolved: Settings, step: str, sent: SentBack | None) -> prompts.Feedback:
     """The checks, and why the step runs again, for its prompt (SP15 spec §3.4)."""
     project = resolved.project
     return prompts.Feedback(
@@ -1033,9 +1036,10 @@ def _feedback(resolved: Settings, step: str, sent: SentBack | None) -> prompts.F
     )
 
 
-def commit_step(job: Job, ready: Ready, ran: Ran) -> JobEnd | None:
+def commit_step(job: Job, ready: Ready, ran: Ran, *, repair: bool = True) -> JobEnd | None:
     """Fold any commits the agent made, then commit the step's changes with trailers; a
-    failing hook gets one repair turn on the step's session (SP3 spec decision 12)."""
+    failing hook gets one repair turn on the step's session (SP3 spec decision 12). Without
+    `repair` a refused commit raises `gitops.CommitFailed` (SP23: a session fixes it)."""
     ticket = ready.doc.meta
     output = ran.result.output
     summary = output.summary if isinstance(output, WorkOutput) else ""
@@ -1060,6 +1064,8 @@ def commit_step(job: Job, ready: Ready, ran: Ran) -> JobEnd | None:
             ran.commit = gitops.commit_all(job.worktree, subject, trailers)
             break
         except gitops.CommitFailed as exc:
+            if not repair:
+                raise
             lines = exc.output.strip().splitlines()
             if ran.result.session_id:  # `kengash run` resumes the step's session
                 _keep_session(job, ready.step, ran.pick, ran.result.session_id)
@@ -1413,7 +1419,7 @@ def _recover(job: Job) -> None:
         runtime.save_ticket_state(job.paths, job.ticket_id, state)
 
 
-def _goal(job: Job, ticket: Ticket) -> str:
+def goal(job: Job, ticket: Ticket) -> str:
     try:
         _, path = records.locate_plan(job.paths, ticket.plan, job.slug)
     except UserError:  # a missing plan only costs the prompt its Goal
@@ -1435,6 +1441,7 @@ def _step_end(job: Job, step: str, ran: Ran, verdict: str, fingerprints: tuple[s
         "session": ran.result.session_id,
         "loop": ran.loop,
         "verdict": verdict,
+        "by": ran.by,
         **({"warning": ran.result.warning} if ran.result.warning else {}),
         "tokens": {
             "in": usage.input,
