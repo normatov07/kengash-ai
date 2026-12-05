@@ -26,7 +26,7 @@ const IMPORTANCE = {
   simple: { color: "#68A4E0", soft: "#1B2733" },
 };
 const MAX_TAGS = 3;
-const RED_CHIPS = new Set(["loop cap hit", "token cap hit", "needs approval", "failed"]);
+const RED_CHIPS = new Set(["loop cap hit", "token cap hit", "needs approval", "dispute", "failed"]);
 const WARN_CHIPS = new Set(["stalled", "blocked", "parked"]);
 const OK_CHIPS = new Set(["ready to merge"]);
 
@@ -70,6 +70,7 @@ function card(item, key) {
   const chips = [];
   if (active && item.provider) chips.push(html`<span class="cprov" style="background: ${tint.pill[0]}; color: ${tint.pill[1]}"><span style="background: ${tint.pill[1]}"></span>${item.provider}</span>`);
   if (item.chip) chips.push(html`<span class="cchip ${chipTone(item.chip)}">${RED_CHIPS.has(item.chip) ? icon("bang", { size: 9, width: 2 }) : ""}${item.chip}</span>`);
+  if (item.mode) chips.push(html`<span class="cchip plain">${item.mode}</span>`);
   if (item.findings) chips.push(html`<span class="cchip red">${item.findings} ${item.findings === 1 ? "finding" : "findings"}</span>`);
   if (item.rejected) chips.push(html`<span class="cchip warn">plan rejected ${item.rejected}x</span>`);
   // tags (request step 6): the first three, then how many more; untagged cards add nothing

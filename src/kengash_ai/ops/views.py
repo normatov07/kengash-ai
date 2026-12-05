@@ -30,7 +30,7 @@ from kengash_ai.model import (
     utc_now,
 )
 from kengash_ai.model import Gate as TicketGate
-from kengash_ai.ops import activity, agent_config, agents, jobs, records
+from kengash_ai.ops import activity, agent_config, agents, jobs, records, thread
 from kengash_ai.ops import changes as changes_ops
 from kengash_ai.ops import loops as loop_ops
 from kengash_ai.ops import progress as progress_ops
@@ -71,6 +71,7 @@ CHIPS = {
     "loop_cap": "loop cap hit",
     "token_cap": "token cap hit",
     "approve_step": "needs approval",
+    "dispute": "dispute",
     "stalled": "stalled",
     "failed": "failed",
     "awaiting_merge": "ready to merge",
@@ -151,6 +152,7 @@ class Overview:
     loops: list[loop_ops.LeaseView] = field(default_factory=list)  # live loop leases (SP11)
     auto_default: bool = False  # the defaults' `loop_start` is auto
     auto: dict[str, bool] = field(default_factory=dict)  # each project's `loop_start` is auto
+    modes: dict[str, str] = field(default_factory=dict)  # each project's run mode (SP23)
 
 
 @dataclass
@@ -174,6 +176,7 @@ class Card:
     done_at: datetime | None = None
     tags: list[str] = field(default_factory=list)
     running: bool = False  # SP12: a worker is busy with it; the UI pulses it
+    mode: str = ""  # solo | lead | team: the ticket's, else its project's (SP23)
 
 
 @dataclass
@@ -394,6 +397,12 @@ class TicketView:
     parked_at_cap: bool = False  # parked by Auto mode at a loop cap, not by the user (SP22)
     running: progress_ops.Progress | None = None  # SP12: the worker busy with it, if any
     in_progress: list[str] = field(default_factory=list)  # uncommitted worktree files
+    mode: str = "team"  # the ticket's, else its project's (SP23)
+    thread: list[dict[str, Any]] = field(
+        default_factory=list
+    )  # entries, each with its finding's state
+    open_findings: int = 0  # findings a review must still give a verdict on
+    dispute: bool = False  # waiting for the user's ruling on a disputed finding
 
 
 @dataclass
@@ -508,7 +517,9 @@ def overview(paths: StorePaths | None = None, *, window: Window = "today") -> Ov
         found.auto_default = resolved.loop_start == "auto"
     for slug in found.projects:
         with contextlib.suppress(KengashError):
-            found.auto[slug] = settings.load(paths, slug).loop_start == "auto"
+            resolved_here = settings.load(paths, slug)
+            found.auto[slug] = resolved_here.loop_start == "auto"
+            found.modes[slug] = resolved_here.mode
     found.loops = loop_ops.views(paths, None)
     fresh = utc_now() - FRESH_PING
     found.conductors = [ping for ping in runtime.load_pings(paths) if ping.time >= fresh]
@@ -545,8 +556,13 @@ def board(paths: StorePaths | None = None, *, project: str | None = None) -> Boa
                 loaded[slug] = None
         added, removed = diffs.get(ticket.id, (0, 0))
         provider, _ = _agent(paths, slug, ticket) if ticket.step else ("", "")
-        findings = sum(
-            line.startswith("- ") for line in doc.sections.get("Findings", "").splitlines()
+        entries = thread.load(paths, slug, ticket.id)
+        findings = (
+            len(thread.unresolved(entries))
+            if entries
+            else sum(
+                line.startswith("- ") for line in doc.sections.get("Findings", "").splitlines()
+            )
         )
         key, chip = _place(paths, ticket, loaded[slug])
         placed[key].append(
@@ -570,6 +586,7 @@ def board(paths: StorePaths | None = None, *, project: str | None = None) -> Boa
                 done_at.get(ticket.id) if ticket.folder is Folder.done else None,
                 list(ticket.tags),
                 activity.running_status(ticket.status),
+                ticket.mode or (here.mode if (here := loaded[slug]) else "team"),
             )
         )
     try:
@@ -907,10 +924,22 @@ def ticket_view(
     if ticket.folder is Folder.in_process and worktree.is_dir():
         found.in_progress = gitops.changed_files(worktree)
     found.grant = _grant(paths, slug)
-    found.parked_at_cap = (
-        ticket.status == workflow.PARKED
-        and runtime.load_ticket_state(paths, ticket.id).approval == "loop_cap"
+    approval = runtime.load_ticket_state(paths, ticket.id).approval
+    found.parked_at_cap = ticket.status == workflow.PARKED and approval == "loop_cap"
+    found.dispute = approval == "dispute" and (
+        ticket.status in (workflow.NEEDS_APPROVAL, workflow.PARKED)
     )
+    entries = thread.load(paths, slug, ticket.id)
+    shown = thread.states(entries)
+    found.thread = [
+        e.model_dump(mode="json") | {"state": shown[e.finding].state if e.finding in shown else ""}
+        for e in entries
+    ]
+    found.open_findings = len(thread.unresolved(entries))
+    try:
+        found.mode = ticket.mode or settings.load(paths, slug).mode
+    except KengashError:
+        found.mode = ticket.mode or "team"
     return found
 
 

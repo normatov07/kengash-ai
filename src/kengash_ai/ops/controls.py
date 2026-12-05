@@ -80,6 +80,14 @@ class Approved:
 
 
 @dataclass
+class Commented:
+    id: str
+    n: int  # the comment's (or the ruling's) place in the thread
+    retried: bool = False  # the comment also approved the ticket
+    approved: Approved | None = None
+
+
+@dataclass
 class Parked:
     id: str
     project: str
@@ -305,6 +313,37 @@ def _ruled(
     fingerprints = tuple(workflow.fingerprint(i.entry.file, i.entry.issue) for i in open_now)
     outcome = workflow.Outcome("fail" if open_now else "pass", fingerprints)
     return workflow.after(resolved, progress, outcome), bool(open_now)
+
+
+def comment_ticket(
+    ticket_id: str,
+    text: str,
+    *,
+    to: str = "",
+    retry: bool = False,
+    project: str | None,
+    by: str,
+) -> Commented:
+    """Comment on a ticket's thread. With `retry` on a ticket at a dispute gate the comment is
+    the user's ruling; on any other parked or `needs_approval` ticket that waits for an
+    approval it adds the comment and approves; elsewhere it only adds the comment (SP23)."""
+    paths = StorePaths.default()
+    slug, path = records.locate_ticket(paths, ticket_id, project)
+    status = documents.load_ticket(path).meta.status
+    approval = runtime.load_ticket_state(paths, ticket_id).approval
+    waiting = status in (workflow.NEEDS_APPROVAL, workflow.PARKED) and approval is not None
+    if not (retry and waiting):
+        return Commented(ticket_id, thread.comment(ticket_id, text, to=to, project=slug, by=by).n)
+    if approval == "dispute":
+        said = " ".join(text.split())  # a ruling is one line
+        approved = approve_ticket(
+            ticket_id, loops=None, tokens=None, project=slug, by=by, note=said
+        )
+    else:
+        entry = thread.comment(ticket_id, text, to=to, project=slug, by=by)
+        approved = approve_ticket(ticket_id, loops=None, tokens=None, project=slug, by=by)
+        return Commented(ticket_id, entry.n, True, approved)
+    return Commented(ticket_id, len(thread.load(paths, slug, ticket_id)), True, approved)
 
 
 def park_ticket(ticket_id: str, why: str, *, project: str | None, by: str) -> Parked:

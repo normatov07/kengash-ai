@@ -66,6 +66,14 @@ export function loopSummary(loops) {
   return `${loops.length} loops running (${[...new Set(loops.map((loop) => loop.agent))].join(", ")})`;
 }
 
+// The run modes of the projects in view, for the Overview's line (SP23): `team`, or `app solo, api team`.
+export function modeSummary(modes, project) {
+  const shown = Object.entries(modes ?? {}).filter(([name]) => !project || name === project);
+  const kinds = [...new Set(shown.map(([, mode]) => mode))];
+  if (!kinds.length) return "";
+  return kinds.length === 1 ? `mode ${kinds[0]}` : `modes ${shown.map(([name, mode]) => `${name} ${mode}`).join(", ")}`;
+}
+
 // One row of a worker's live activity (SP12): its local time, kind and text, escaped.
 const KIND_LABELS = { step: "step", read: "read", edit: "edit", run: "run", reply: "reply", error: "error", status: "status" };
 export function activityRow(item) {

@@ -2,7 +2,7 @@
 // and the loop journal, newest first; the running loop and the Auto mode switch (SP11 §5.3).
 import { get } from "../api.js";
 import { toggle } from "../controls.js";
-import { STEPS, clock, elapsed, loopSummary, loopsIn, span, stepColor, tokens } from "../format.js";
+import { STEPS, clock, elapsed, loopSummary, loopsIn, modeSummary, span, stepColor, tokens } from "../format.js";
 import { html } from "../html.js";
 import { icon } from "../icons.js";
 import { armed } from "../scope.js";
@@ -20,7 +20,7 @@ const inScope = (app, item) => !app.project || item.project === app.project;
 function subtitle(data, app) {
   const projects = app.project ? 1 : data.projects.length;
   const live = data.sessions.filter((s) => inScope(app, s)).length;
-  return `${projects} ${projects === 1 ? "project" : "projects"} · ${live} live CLI ${live === 1 ? "session" : "sessions"} · ${loopSummary(loopsIn(data.loops, app.project))}${data.paused ? " · all loops paused" : ""}`;
+  return `${projects} ${projects === 1 ? "project" : "projects"} · ${live} live CLI ${live === 1 ? "session" : "sessions"} · ${loopSummary(loopsIn(data.loops, app.project))}${modeSummary(data.modes, app.project) ? ` · ${modeSummary(data.modes, app.project)}` : ""}${data.paused ? " · all loops paused" : ""}`;
 }
 
 function tiles(data, app) {
@@ -66,6 +66,7 @@ const GATE_LABELS = {
   loop_cap: ["LOOP CAP", "danger"],
   token_cap: ["TOKEN CAP", "danger"],
   approve_step: ["APPROVE", "danger"],
+  dispute: ["DISPUTE", "danger"],
   blocked: ["BLOCKED", "danger"],
   stalled: ["STALLED", "warn"],
   failed: ["FAILED", "danger"],

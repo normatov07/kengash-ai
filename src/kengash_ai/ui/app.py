@@ -70,6 +70,16 @@ class Action(BaseModel):
     tokens: int | None = None
     why: str = ""
     to: str = ""
+    note: str | None = None  # the user's ruling or answer at a gate (SP23)
+    drop: list[str] = Field(default_factory=list)  # findings the user withdraws at a dispute
+
+
+class Comment(BaseModel):
+    """The body of a thread comment; `retry` also approves a ticket that waits for it."""
+
+    text: str
+    to: str = ""
+    retry: bool = False
 
 
 class LinkAction(BaseModel):
@@ -252,12 +262,27 @@ def create_app(*, token: str, port: int) -> FastAPI:
         found = plans.show_plan(plan_id, project=None)
         return {"project": found.project, "meta": found.meta, "sections": found.sections}
 
+    @app.post("/api/tickets/{ticket_id}/comment")
+    def ticket_comment(ticket_id: str, body: Comment) -> controls.Commented:
+        done = controls.comment_ticket(
+            ticket_id, body.text, to=body.to, retry=body.retry, project=None, by=BY
+        )
+        if done.retried:
+            relay.advance_quietly()  # a ruling can merge, which can free the next tickets
+        return done
+
     @app.post("/api/tickets/{ticket_id}/{action}")
     def ticket_action(ticket_id: str, action: str, body: Action | None = None) -> object:
         body = body or Action()
         if action == "approve":
             approved = controls.approve_ticket(
-                ticket_id, loops=body.loops, tokens=body.tokens, project=None, by=BY
+                ticket_id,
+                loops=body.loops,
+                tokens=body.tokens,
+                project=None,
+                by=BY,
+                note=body.note,
+                drop=body.drop,
             )
             relay.advance_quietly()  # an approval can merge, which can free the next tickets
             return approved

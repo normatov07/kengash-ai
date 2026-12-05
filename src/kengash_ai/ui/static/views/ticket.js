@@ -8,7 +8,7 @@ import { html, raw } from "../html.js";
 import { icon } from "../icons.js";
 import { armed } from "../scope.js";
 
-const state = { id: "", tab: "overview", diff: null, file: "", plan: null, park: false, paths: false };
+const state = { id: "", tab: "overview", diff: null, file: "", plan: null, park: false, paths: false, resolved: false, draft: "" };
 const IMPORTANCE = { critical: ["#3A2024", "#EF7A72"], standard: ["#2A2320", "#D8B24C"], simple: ["#1B2733", "#68A4E0"] };
 const SEVERITY = { high: ["HIGH", "red"], critical: ["CRIT", "red"], medium: ["MED", "warn"], med: ["MED", "warn"], low: ["LOW", "info"] };
 const GATED = ["needs_approval", "stalled", "failed", "awaiting_merge"];
@@ -38,9 +38,12 @@ globalThis.addEventListener?.("hashchange", () => {
 });
 
 export async function load(app, id) {
-  if (state.id !== id) Object.assign(state, { id, tab: app.ticketTab || "overview", diff: null, file: "", plan: null, park: false, paths: false });
+  const fresh = state.id !== id;
+  const asked = app.ticketTab;
+  if (fresh) Object.assign(state, { id, tab: asked || "overview", diff: null, file: "", plan: null, park: false, paths: false, resolved: false, draft: "" });
   app.ticketTab = "";
   const data = await get(`/api/tickets/${encodeURIComponent(id)}`);
+  if (fresh && !asked && data.open_findings > 0) state.tab = "thread"; // open findings are the first thing to read
   if (state.tab === "changes" && state.diff === null && data.changes.length) state.diff = await loadDiff(id);
   return data;
 }
@@ -116,10 +119,11 @@ function statusPill(meta) {
 
 function gateAction(meta, data) {
   const sub = meta.status.split("/")[1];
+  if (data.dispute) return html`<button class="btn accent big" type="button" data-thread-focus>Rule on the dispute</button>`;
   if (sub === "needs_approval") return html`<button class="btn accent big" type="button" data-act="approve">${meta.loop >= meta.loop_max ? `Grant +${data.grant} loops` : "Approve"}</button>`;
   if (meta.status === "in_queue/parked" && data.parked_at_cap) return html`<button class="btn accent big" type="button" data-act="approve">Grant +${data.grant} loops</button>`;
   if (sub === "awaiting_merge") return html`<button class="btn accent big" type="button" data-act="merge">Merge</button>`;
-  if (["stalled", "failed"].includes(sub) || meta.status === "in_queue/ready") return html`<button class="btn accent big" type="button" data-act="run">${meta.status === "in_queue/ready" ? "Run" : "Run again"}</button>`;
+  if (["stalled", "failed"].includes(sub) || meta.status === "in_queue/ready") return html`<button class="btn accent big" type="button" data-act="run" ${data.mode !== "team" ? html`title="Runs on background workers (team)" aria-describedby="run-hint"` : ""}>${meta.status === "in_queue/ready" ? "Run" : "Run again"}</button>${data.mode !== "team" ? html`<span id="run-hint" class="sr-only">Runs on background workers (team)</span>` : ""}`;
   return "";
 }
 
@@ -151,6 +155,51 @@ function liveTab(data) {
     ? html`<div class="live-head"><span class="pulse" aria-hidden="true"></span><span class="sr-only">a worker is running</span><span><strong>${STEPS[run.step]?.label ?? run.step}</strong> ${run.provider ? html`→ <span class="mono">${run.provider}/${run.model}</span>` : html`<span class="muted">(between calls)</span>`}</span><span class="muted"><span data-since="${Math.round(Date.now() / 1000 - run.elapsed_s)}">${span(run.elapsed_s)}</span> · ${run.changed} ${run.changed === 1 ? "file" : "files"} changed</span>${run.quiet ? html`<span class="cchip red">quiet</span>` : ""}${run.alive ? "" : html`<span class="cchip red">worker gone</span>`}</div>`
     : html`<div class="live-head"><span class="muted">No worker is running this ticket; its last activity:</span></div>`;
   return html`${head}<div class="live-rows box" id="live-rows" role="log" aria-live="polite" aria-label="Worker activity">${raw(liveRows(data.meta.id))}</div>`;
+}
+
+const STATE_TONE = { open: "red", disputed: "warn", fixed: "info", resolved: "ok", withdrawn: "plain", deferred: "plain" };
+const RESOLVED = ["resolved", "withdrawn"];
+
+// The thread's entries grouped as the spec's sketch (§6.11): a finding with its replies,
+// verdicts and rulings nested under it; comments and events as their own rows, in order.
+export function threadRows(entries) {
+  const kids = {};
+  for (const e of entries) if (e.kind !== "finding" && e.finding) (kids[e.finding] ??= []).push(e);
+  return entries
+    .filter((e) => e.kind === "finding" || !e.finding || !entries.some((f) => f.kind === "finding" && f.finding === e.finding))
+    .map((e) => ({ entry: e, kids: e.kind === "finding" ? (kids[e.finding] ?? []) : [] }));
+}
+
+function nested(e) {
+  const verb = e.status ? `${e.kind === "ruling" ? "ruling" : ""} ${e.status}`.trim().replace("_", " ") : e.kind;
+  return html`<div class="th-kid"><span class="th-by mono">${e.by}</span> <b>${verb}</b>${e.text ? html`: ${e.text}` : ""}</div>`;
+}
+
+function threadRow({ entry: e, kids }, data) {
+  if (e.kind !== "finding") {
+    const label = e.kind === "comment" ? `comment${e.to ? ` for ${e.to}` : ""}` : e.kind === "ruling" ? "ruling" : e.kind;
+    return html`<div class="th-note"><span class="th-by mono">${e.by}</span> <b>${label}</b>${e.status ? html` ${e.status}` : ""}${e.text ? html`: ${e.text}` : ""}</div>`;
+  }
+  const [label, tone] = SEVERITY[(e.severity || "").toLowerCase()] ?? ["NOTE", "plain"];
+  const unresolved = ["open", "disputed", "fixed"].includes(e.state);
+  return html`<article class="th-finding" aria-label="Finding ${e.finding}">
+    <div class="th-head"><span class="mono th-id">${e.finding}</span><span class="sev ${tone}">${label}</span>${e.file ? html`<span class="mono muted ellipsis">${e.file}${e.line ? `:${e.line}` : ""}</span>` : ""}<span class="end cchip ${STATE_TONE[e.state] ?? "plain"}">${(e.state || "").toUpperCase()}</span></div>
+    <div class="th-issue">${e.issue}</div>
+    ${e.why ? html`<div class="th-line"><b>Why:</b> ${e.why}</div>` : ""}
+    ${e.fix ? html`<div class="th-line"><b>Fix:</b> ${e.fix}</div>` : ""}
+    ${kids.map(nested)}
+    ${data.dispute && unresolved ? html`<button class="btn small" type="button" data-act="approve" data-drop="${e.finding}" data-armed-label="Confirm: drop ${e.finding}">Drop ${e.finding}</button>` : ""}
+  </article>`;
+}
+
+function threadTab(data) {
+  const deferred = data.thread.filter((e) => e.kind === "finding" && e.state === "deferred").length;
+  const rows = threadRows(data.thread).filter(({ entry: e }) => state.resolved || e.kind !== "finding" || !RESOLVED.includes(e.state));
+  const retry = data.dispute || data.meta.status === "in_queue/parked";
+  return html`<div class="t-row"><h2 class="t-h" style="margin: 0">Thread · ${data.open_findings} open · ${deferred} deferred</h2><button class="btn small end" type="button" data-resolved aria-pressed="${state.resolved ? "true" : "false"}">Show resolved</button></div>
+    ${data.dispute ? html`<p class="t-p">A finding is disputed. Rule on it below: your comment settles it, or drop a finding.</p>` : ""}
+    ${rows.length ? html`<div class="th-list">${rows.map((row) => threadRow(row, data))}</div>` : html`<div class="box"><div class="empty">No findings yet. Reviews and comments appear here.</div></div>`}
+    <form class="th-compose" data-comment data-retry="${retry ? "1" : ""}"><label class="sr-only" for="th-text">Comment for the next agent</label><textarea id="th-text" name="text" rows="3" placeholder="Comment for the next agent…" required>${state.draft}</textarea><button class="btn ${retry ? "accent" : ""}" type="submit">${retry ? "Comment and retry" : "Send"}</button></form>`;
 }
 
 function changesTab(data) {
@@ -274,11 +323,11 @@ export function view(data) {
   const meta = data.meta;
   const imp = IMPORTANCE[meta.importance] ?? IMPORTANCE.standard;
   const atCap = meta.loop >= meta.loop_max;
-  const counts = { changes: data.changes.length + data.in_progress.length, timeline: data.timeline.length };
+  const counts = { thread: data.open_findings, changes: data.changes.length + data.in_progress.length, timeline: data.timeline.length };
   const live = data.running || state.tab === "live";
   if (!live && state.tab === "live") state.tab = "overview";
-  const body = { live: liveTab, overview: overviewTab, changes: changesTab, timeline: timelineTab, file: fileTab }[state.tab](data);
-  const tabs = [...(live ? [["live", "Live"]] : []), ["overview", "Overview"], ["changes", "Changes"], ["timeline", "Timeline"], ["file", "Memory file"]];
+  const body = { live: liveTab, thread: threadTab, overview: overviewTab, changes: changesTab, timeline: timelineTab, file: fileTab }[state.tab](data);
+  const tabs = [...(live ? [["live", "Live"]] : []), ["thread", "Thread"], ["overview", "Overview"], ["changes", "Changes"], ["timeline", "Timeline"], ["file", "Memory file"]];
   return html`<div class="sheet-stage">
     <div class="sheet-ghost" aria-hidden="true"><div></div><div></div><div></div><div></div></div>
     <div class="sheet-dim" aria-hidden="true" data-close></div>
@@ -286,7 +335,7 @@ export function view(data) {
       <header class="sheet-head">
         <div class="sheet-tags"><span class="ibadge" style="background: ${imp[0]}; color: ${imp[1]}">${meta.importance.toUpperCase()}</span>${statusPill(meta)}<span class="mono faint uuid">${meta.uuid}</span>
           <button class="close" type="button" data-close aria-label="Close ticket" title="Close (Esc)">${icon("close", { size: 14, width: 1.7 })}</button></div>
-        <div class="sheet-title"><h1 id="sheet-title">${meta.title}</h1><div class="sheet-gate"><span class="loop-pill ${atCap ? "cap" : ""}">loop ${meta.loop}/${meta.loop_max}${atCap ? " · cap hit" : ""}</span>${gateAction(meta, data)}</div></div>
+        <div class="sheet-title"><h1 id="sheet-title">${meta.title}</h1><div class="sheet-gate"><span class="cchip plain mode-chip">${data.mode}</span>${data.dispute ? html`<span class="cchip red">dispute</span>` : ""}<span class="loop-pill ${atCap ? "cap" : ""}">loop ${meta.loop}/${meta.loop_max}${atCap ? " · cap hit" : ""}</span>${gateAction(meta, data)}</div></div>
         <div class="sheet-meta mono"><span>${data.project}</span>${meta.touches.length ? html`<span title="${meta.touches.join(", ")}">${meta.touches[0]}${meta.touches.length > 1 ? ` +${meta.touches.length - 1}` : ""}</span>` : ""}${meta.branch ? html`<span>${meta.branch}</span>` : ""}<span>opened ${clock(meta.created).slice(0, 5)} · ${elapsed(meta.created)} ago</span></div>
       </header>
       <div class="tabs-line sheet-tabs" role="tablist">${tabs.map(
@@ -354,6 +403,15 @@ export function bind(root, app, data) {
       if (state.tab === "changes" && state.diff === null && data.changes.length) state.diff = await loadDiff(id);
       return app.refresh();
     }
+    if (event.target.closest("[data-resolved]")) {
+      state.resolved = !state.resolved;
+      return app.refresh();
+    }
+    if (event.target.closest("[data-thread-focus]")) {
+      state.tab = "thread";
+      await app.refresh();
+      return document.getElementById("th-text")?.focus();
+    }
     const file = event.target.closest("[data-file]");
     if (file) {
       state.file = file.dataset.file;
@@ -381,14 +439,34 @@ export function bind(root, app, data) {
     const act = event.target.closest("[data-act]");
     if (!act || act.type === "submit") return;
     if (act.dataset.armedLabel && !armed(act, act.dataset.armedLabel)) return;
-    const body = act.dataset.act === "move" ? { to: act.dataset.to, why: `moved from the UI to ${act.dataset.to}` } : {};
+    const body = act.dataset.act === "move" ? { to: act.dataset.to, why: `moved from the UI to ${act.dataset.to}` } : act.dataset.drop ? { drop: [act.dataset.drop] } : {};
     act.disabled = true;
     const result = await app.post(`/api/tickets/${id}/${act.dataset.act}`, body);
     const said = { approve: "approved; its loop restarts", run: "started", stop: "stopped", merge: "merged", move: `moved to ${act.dataset.to}` };
     if (result) app.toast(`${id} ${said[act.dataset.act] ?? act.dataset.act}.`);
     else act.disabled = false;
   });
+  root.addEventListener("input", (event) => {
+    if (event.target.id !== "th-text") return;
+    state.draft = event.target.value;
+    app.dirty = state.draft.trim() !== ""; // a refresh would drop what is being typed
+  });
   root.addEventListener("submit", async (event) => {
+    const compose = event.target.closest("[data-comment]");
+    if (compose) {
+      event.preventDefault();
+      const text = state.draft.trim();
+      if (!text) return app.toast("Write a comment first.", true);
+      const retry = compose.dataset.retry === "1";
+      const result = await app.post(`/api/tickets/${id}/comment`, { text, retry });
+      if (result) {
+        state.draft = "";
+        app.dirty = false;
+        app.toast(result.retried ? `${id} commented and sent on.` : `${id} commented.`);
+        await app.refresh();
+      }
+      return;
+    }
     if (!event.target.closest("[data-park]")) return;
     event.preventDefault();
     if (!why()) return app.toast("Say why to park it.", true);

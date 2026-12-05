@@ -30,6 +30,18 @@ function hidden(key, value) {
   return html`<input type="hidden" data-key="${key}" data-kind="text" data-initial="${value}" value="${value}">`;
 }
 
+// How a project works its tickets (SP23 spec §6.11)
+const MODES = [
+  ["solo", "Solo", "One session does every ticket, one at a time"],
+  ["lead", "Lead", "One session leads; helpers work tickets in parallel"],
+  ["team", "Team", "A background worker per step, many in parallel"],
+];
+
+function runMode(data, on) {
+  const mode = pick(data.values, "mode") ?? "team";
+  return html`<div class="setting ${on("mode") ? "set" : ""}" data-choice="mode"><div class="setting-label">Run mode</div>${segmented({ name: "run-mode", value: mode, label: "Run mode", options: MODES })}<p class="section-note">Applies to tickets started after the change; running tickets keep their mode.</p>${hidden("mode", mode)}</div>`;
+}
+
 // What a ticket does at its loop limit or a stall (SP22 spec §3.5)
 const AT_CAP = [["escalate", "Retry once fresh, then park"], ["ask", "Ask me"], ["park", "Park it"]];
 
@@ -55,6 +67,7 @@ function planning(data, on) {
       <div class="field ${on("plan.review_max") ? "set" : ""}"><label for="f-plan-review_max">PLAN REVIEW ROUNDS</label><input id="f-plan-review_max" class="mono" type="number" min="0" data-key="plan.review_max" data-kind="number" data-initial="${pick(v, "plan.review_max")}" value="${pick(v, "plan.review_max")}"></div>
       <div class="field ${on("grill.round_size") ? "set" : ""}"><label for="f-grill-round_size">QUESTIONS PER GRILL ROUND</label><select id="f-grill-round_size" class="select full" data-key="grill.round_size" data-kind="number" data-initial="${round}">${[1, 2, 3, 4].map((n) => html`<option value="${n}" ${n === round ? "selected" : ""}>${n}</option>`)}</select></div>
     </div>
+    ${runMode(data, on)}
     <div class="setting ${on("loop_start") ? "set" : ""}" data-choice="loop_start"><div class="setting-label">After tickets are added</div>${toggle({ id: "set-auto", checked: start === "auto", label: "Auto mode", hint: "Start the loop as soon as tickets are added; off, your agent asks first" })}${hidden("loop_start", start)}</div>
     <div class="setting ${on("merge.mode") ? "set" : ""}" data-choice="merge.mode"><div class="setting-label">When every step passes</div>${segmented({ name: "merge-mode", value: merge, label: "Merge mode", options: MERGE })}${hidden("merge.mode", merge)}</div>
   </div></section>`;
@@ -257,6 +270,7 @@ export function bind(root, app, data, bar) {
       root.querySelector("[data-reviewer-picker]").hidden = other;
       store("plan.reviewer", other ? "different-provider" : modelValue(reviewer));
     }
+    if (event.target.name === "run-mode") store("mode", event.target.value);
     if (event.target.name === "merge-mode") store("merge.mode", event.target.value);
     if (event.target.id === "set-auto") store("loop_start", event.target.checked ? "auto" : "ask");
   });
