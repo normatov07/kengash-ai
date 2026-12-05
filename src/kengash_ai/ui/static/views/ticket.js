@@ -74,15 +74,26 @@ function byFile(diff) {
   return files;
 }
 
-function findings(text) {
+// `## Findings` lines: `F3 · high · file:line · issue · why: … · fix: … · state` from the
+// review thread (SP23), or `severity · file:line · issue · fix` from a check or a merge.
+export function findings(text) {
   return (text || "")
     .split("\n")
     .filter((line) => line.trim().startsWith("- "))
     .map((line) => {
       const parts = line.trim().slice(2).split(" · ");
-      const [severity, where, issue, fix] = parts.length >= 4 ? parts : ["", "", parts.join(" · "), ""];
+      const id = /^F\d+$/.test(parts[0]) ? parts.shift() : "";
+      const [severity, where, issue, ...rest] = parts.length >= 4 ? parts : ["", "", parts.join(" · ")];
+      let why = "", fix = "", state = "";
+      if (rest.some((p) => p.startsWith("why: ") || p.startsWith("fix: "))) {
+        for (const p of rest) {
+          if (p.startsWith("why: ")) why = p.slice(5);
+          else if (p.startsWith("fix: ")) fix = p.slice(5);
+          else state = p;
+        }
+      } else fix = rest.join(" · ");
       const [label, tone] = SEVERITY[severity.toLowerCase()] ?? [severity.toUpperCase() || "NOTE", "plain"];
-      return { label, tone, where, issue, fix };
+      return { id, label, tone, where, issue, why, fix, state };
     });
 }
 
@@ -168,7 +179,7 @@ function changesTab(data) {
       : html`<div class="box"><div class="empty">No commits under this ticket yet; the implementer's commits appear here with their loop and model.</div></div>`}
     <h2 class="t-h">Open findings${who ? ` from the ${who}` : ""}</h2>
     ${list.length
-      ? html`<div class="findings">${list.map((f) => html`<div class="finding ${f.tone}"><span class="sev ${f.tone}">${f.label}</span><div><div class="f-title">${f.issue}</div><div class="f-desc">${f.fix}${f.where ? html` <span class="mono">${f.where}</span>` : ""}</div></div></div>`)}</div>`
+      ? html`<div class="findings">${list.map((f) => html`<div class="finding ${f.tone}"><span class="sev ${f.tone}">${f.label}</span><div><div class="f-title">${f.id ? html`<span class="mono">${f.id}</span> ` : ""}${f.issue}${f.state ? html` <span class="faint">· ${f.state}</span>` : ""}</div>${f.why ? html`<div class="f-desc">Why: ${f.why}</div>` : ""}<div class="f-desc">${f.why ? "Fix: " : ""}${f.fix}${f.where ? html` <span class="mono">${f.where}</span>` : ""}</div></div></div>`)}</div>`
       : html`<p class="t-p faint">No open findings.</p>`}`;
 }
 

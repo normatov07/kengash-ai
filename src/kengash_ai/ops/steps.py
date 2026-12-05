@@ -20,6 +20,7 @@ from kengash_ai.model import (
     Checked,
     Doc,
     Event,
+    Finding,
     Folder,
     Gate,
     KengashError,
@@ -33,6 +34,7 @@ from kengash_ai.model import (
     SessionRef,
     Settings,
     SlotEntry,
+    StepOutput,
     StepRequest,
     StepResult,
     Ticket,
@@ -52,6 +54,7 @@ from kengash_ai.ops import (
     prompts,
     records,
     slots,
+    thread,
     tickets,
 )
 from kengash_ai.ops.workspace import GATES
@@ -107,6 +110,9 @@ class _Ready:
     state: TicketState
     resolved: Settings
     step: str
+    # the thread's `since` and the escalation's prior attempts the step's first prompt used,
+    # so a retried or fallback prompt shows the same (SP23)
+    talked: tuple[int, int] | None = None
 
 
 @dataclass
@@ -399,13 +405,22 @@ def _call(job: _Job, ready: _Ready, pick: agents.Pick) -> _Ran | JobEnd:
     tried = {pick.cli}
     timed_out = repaired = unblocked = reconnected = crashed = False
     steered = corrected = 0
+    asked: _Ran | None = None  # a valid reply sent back once to answer the thread (SP23)
     while True:
         with checks.turn(job.paths, ready.resolved) if pick.provider == "shell" else nullcontext():
             result = adapters.get(pick.provider, runtime=job.paths.runtime).run(request)
         usage = calls.plus(usage, result.usage)
         error = result.error
+        if asked is not None:
+            return _answered(asked, request, result, usage)
         if error is None:
-            return _Ran(pick, request, result, usage, ready.doc.meta.loop, steered=corrected)
+            ran = _Ran(pick, request, result, usage, ready.doc.meta.loop, steered=corrected)
+            unanswered = _unanswered(job, ready, result)
+            if not unanswered:
+                return ran
+            asked = ran
+            request = _repair(job, request, result, unanswered)
+            continue
         if error == "stuck" and steered < ready.resolved.steering.turns and result.session_id:
             steered += 1
             corrected += 1
@@ -469,6 +484,70 @@ def _call_failed(
         pick.provider, request, result, worktree=job.worktree, changed=_changed(job, ready)
     )
     return _fail(job, reason, usage)
+
+
+def _unanswered(job: _Job, ready: _Ready, result: StepResult) -> str:
+    """What a valid reply leaves unanswered (SP23 spec §6.7): open findings a review gave no
+    verdict on, blocking findings with no why or no real fix, or open findings an editing
+    step did not reply to (one it is blocked on waits for the user); "" when nothing."""
+    kind, output = ready.resolved.kind_of(ready.step), result.output
+    if kind == "review" and isinstance(output, ReviewOutput):
+        entries = thread.load(job.paths, job.slug, job.ticket_id)
+        problems = []
+        missing = thread.missing_verdicts(entries, output)
+        if missing:
+            problems.append(prompts.answer_prompt(missing))
+        kept = output.model_copy(update={"findings": _kept(job, ready.step, output.findings)})
+        weak = thread.weak_findings(kept, ready.resolved.review.block_on)
+        if weak:
+            problems.append(prompts.weak_prompt(weak))
+        return "\n".join(problems)
+    if (
+        kind == "edit"
+        and isinstance(output, WorkOutput)
+        and not prompts.blocked_line(output.handoff)
+    ):
+        entries = thread.load(job.paths, job.slug, job.ticket_id)
+        missing = thread.missing_replies(entries, output)
+        return prompts.answer_prompt(missing) if missing else ""
+    return ""
+
+
+def _answered(asked: _Ran, request: StepRequest, result: StepResult, usage: Usage) -> _Ran:
+    """The reply to the answer turn, or, when that turn failed, the valid reply before it."""
+    session = result.session_id or asked.result.session_id
+    if result.error is None:
+        output = _carried(asked.result.output, result.output)
+        done = result.model_copy(update={"session_id": session, "output": output})
+        return _Ran(asked.pick, request, done, usage, asked.loop, steered=asked.steered)
+    totals = result.total_usage or asked.result.total_usage
+    asked.result = asked.result.model_copy(update={"session_id": session, "total_usage": totals})
+    asked.usage = usage
+    return asked
+
+
+def _carried(before: StepOutput | None, after: StepOutput | None) -> StepOutput | None:
+    """A later reply of the same step, keeping the earlier reply's answers to findings it
+    leaves out and its comment when it has none (SP23)."""
+    if isinstance(before, WorkOutput) and isinstance(after, WorkOutput):
+        given = {r.finding for r in after.replies}
+        kept = [r for r in before.replies if r.finding not in given]
+        update: dict[str, Any] = {"replies": [*after.replies, *kept]}
+    elif isinstance(before, ReviewOutput) and isinstance(after, ReviewOutput):
+        given = {v.finding for v in after.verdicts}
+        update = {
+            "verdicts": [*after.verdicts, *(v for v in before.verdicts if v.finding not in given)]
+        }
+    else:
+        return after
+    return after.model_copy(update={**update, "comment": after.comment or before.comment})
+
+
+def _kept(job: _Job, step: str, findings: list[Finding]) -> list[Finding]:
+    """A review's findings without the Decisions lines it strikes, checked against the
+    worktree (a plan's findings name its sections, so they stand)."""
+    kept, _ = prompts.decision_findings(findings)
+    return kept if step == "review_plan" else prompts.checked_findings(kept, job.worktree)
 
 
 def _changed(job: _Job, ready: _Ready) -> int:
@@ -655,6 +734,7 @@ def _request(
     told = prompts.instruction(resolved, step)
     diff_stat = gitops.diff(job.worktree, job.base, stat=True) if review else ""
     feedback = _feedback(resolved, step, ready.state.sent_back)
+    talk, prior = ("", 0) if pick.provider == "shell" else _thread_block(job, ready, pick.role)
     if resume:
         changed = _changed_since(job, ready.state.seen.get(pick.role))
         prompt = prompts.resumed_prompt(
@@ -666,6 +746,8 @@ def _request(
             review=review,
             feedback=feedback,
             changed=changed,
+            thread=talk,
+            review_scope=changed if review and step != "review_plan" else None,
         )
         skill = None
     else:
@@ -680,6 +762,8 @@ def _request(
             feedback=feedback,
             memory=_memory(job, ticket),
             review=review,
+            thread=talk,
+            prior_attempts=prior,
         )
         skill = prompts.role_skill(job.paths, job.slug, resolved.agents[pick.role].skill)
         if resolved.kind_of(step) == "edit":
@@ -716,6 +800,26 @@ def _request(
         poll_max=steering.poll_max,
         full_runs_max=steering.full_runs_max,
     )
+
+
+def _thread_block(job: _Job, ready: _Ready, role: str) -> tuple[str, int]:
+    """The thread's open findings and what is new to `role`, for its prompt, and the prior
+    attempts an escalation's prompt names; the entries shown are marked seen and the
+    escalation's note is spent (SP23 spec §6.7). A retry or fallback of the step shows the
+    same as its first prompt."""
+    if ready.talked is None:
+        ready.talked = (ready.state.thread_seen.get(role, 0), ready.state.prior_attempts)
+    since, prior = ready.talked
+    entries = thread.load(job.paths, job.slug, job.ticket_id)
+    text, last = thread.prompt_block(entries, since=since, role=role, ticket_id=job.ticket_id)
+    if last != ready.state.thread_seen.get(role, 0) or ready.state.prior_attempts:
+
+        def seen(doc: Doc[Ticket], state: TicketState) -> None:
+            state.thread_seen[role] = last
+            state.prior_attempts = 0
+
+        _update(job, ready.step, seen)
+    return text, prior
 
 
 def _changed_since(job: _Job, seen: str | None) -> list[str]:
@@ -850,7 +954,9 @@ def _fix_turn(job: _Job, ready: _Ready, ran: _Ran, prompt: str) -> bool:
         totals = result.total_usage or ran.result.total_usage
         ran.result = ran.result.model_copy(update={"session_id": session, "total_usage": totals})
         return False
-    ran.request, ran.result = request, result.model_copy(update={"session_id": session})
+    output = _carried(ran.result.output, result.output)
+    ran.request = request
+    ran.result = result.model_copy(update={"session_id": session, "output": output})
     return True
 
 
@@ -974,25 +1080,28 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
         split_note = ""
         quiet = 0  # findings a review made that do not block (SP17 spec §3.9)
         events_after: list[Event] = []
+        disputed: str | None = None  # a finding upheld after its second dispute (SP23)
         if isinstance(output, ReviewOutput):
             findings, struck = prompts.decision_findings(output.findings)
             if struck:  # the reviewer's veto on proposed decisions (SP16 spec §3.3)
                 doc.sections["Decisions"] = prompts.strike(
                     doc.sections.get("Decisions", ""), struck
                 )
-            reviewing = resolved.kind_of(step) == "review"
-            if reviewing and step != "review_plan":  # a plan's findings name its sections
-                findings = prompts.checked_findings(findings, job.worktree)
-            blocking = [f for f in findings if f.severity in resolved.review.block_on]
-            quiet = len(findings) - len(blocking) if reviewing else 0
-            # a fail that only struck decisions, or found nothing that blocks, leaves
-            # implement nothing to fix (SP17 spec §3.9)
-            kept = blocking if reviewing else findings
-            verdict = output.verdict if kept or output.verdict == "pass" else "pass"
-            failing = kept if verdict == "fail" else []
-            doc.sections["Findings"] = prompts.findings_text(failing)
-            fingerprints = tuple(workflow.fingerprint(f.file, f.issue) for f in failing)
-            if resolved.kind_of(step) == "check":
+            if resolved.kind_of(step) == "review":  # the thread decides (SP23 spec §6.7)
+                kept = output.model_copy(update={"findings": _kept(job, step, output.findings)})
+                said = _record_review(job, ready, ran, state, kept)
+                verdict, fingerprints, quiet, disputed = (
+                    said.verdict,
+                    said.fingerprints,
+                    said.quiet,
+                    said.disputed,
+                )
+                doc.sections["Findings"] = said.section
+            else:  # a check step: its failing command is the finding, as before SP23
+                verdict = output.verdict if findings or output.verdict == "pass" else "pass"
+                failing = findings if verdict == "fail" else []
+                doc.sections["Findings"] = prompts.findings_text(failing)
+                fingerprints = tuple(workflow.fingerprint(f.file, f.issue) for f in failing)
                 doc.sections["Check output"] = redact(result.check_output) if failing else ""
                 if verdict == "pass":  # the merge recheck skips this commit (SP16 §3.9)
                     head = gitops.head(job.worktree)
@@ -1002,6 +1111,7 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
             if isinstance(output, WorkOutput):
                 doc.sections["Handoff"] = prompts.handoff_text(output.handoff)
                 blocked = prompts.blocked_line(output.handoff)
+                _record_work(job, ran, step, doc, output)
                 if isinstance(output, PlanOutput):
                     split_note, created = _split(job, resolved, doc, state, output)
                     events_after += created
@@ -1047,6 +1157,12 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
             state.totals[pick.role] = result.total_usage
         state.running = None
         events = [_step_end(job, step, ran, verdict, fingerprints), *events_after]
+        if disputed is not None:
+            gate = _disputed(job, doc, state, resolved, disputed, events)
+            runtime.save_ticket_state(paths, job.ticket_id, state)
+            slots.release(paths, job.ticket_id)
+            records.record(paths, f"kengash: {job.ticket_id} {step}", *events)
+            return gate
         routed = workflow.after(
             resolved,
             lifecycle.progress_for(resolved, ticket, state),
@@ -1063,6 +1179,8 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
             if decision.fresh:  # one retry in a new session, not the one that went nowhere
                 ticket.sessions.pop(resolved.role_of(decision.step) or "", None)
                 events.append(_escalated(job, ticket, step, decision.step))
+                if resolved.kind_of(decision.step) == "edit":  # its prompt says so (SP23)
+                    state.prior_attempts = ticket.loop - 1
             ticket.status = lifecycle.step_status(resolved, decision.step)
             hitl = ticket.gate is Gate.hitl
             if not workflow.edit_phase(
@@ -1088,6 +1206,87 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
         slots.release(paths, job.ticket_id)
         records.record(paths, f"kengash: {job.ticket_id} {step}", *events)
     return end
+
+
+@dataclass(frozen=True)
+class _Reviewed:
+    """A review step's result once the thread has it (SP23 spec §6.7)."""
+
+    verdict: workflow.Verdict
+    section: str  # the ticket's `## Findings`: the unresolved findings
+    fingerprints: tuple[str, ...]
+    quiet: int  # new findings that do not block
+    disputed: str | None  # the gate reason when a finding was upheld after a second dispute
+
+
+def _by(pick: agents.Pick) -> str:
+    return f"{pick.role} {pick.provider}/{pick.model or 'default'}"
+
+
+def _record_review(
+    job: _Job, ready: _Ready, ran: _Ran, state: TicketState, output: ReviewOutput
+) -> _Reviewed:
+    """Append a review's verdicts and findings to the thread (the caller holds the project
+    lock). New blocking findings of a re-review count only in the files changed since this
+    role's last review, or as high; the step fails while any finding is open."""
+    seen = state.seen.get(ran.pick.role)  # before this step updates it
+    fresh = None if seen is None or ready.step == "review_plan" else _changed_since(job, seen)
+    entries = thread.load(job.paths, job.slug, job.ticket_id)
+    added = thread.record_review(
+        entries,
+        output,
+        by=_by(ran.pick),
+        loop=ran.loop,
+        step=ready.step,
+        block_on=ready.resolved.review.block_on,
+        fresh=fresh,
+        now=utc_now(),
+    )
+    thread.add(job.paths, job.slug, job.ticket_id, added)
+    everything = [*entries, *added]
+    open_now = [s for s in thread.states(everything).values() if s.state == "open"]
+    return _Reviewed(
+        verdict="fail" if open_now else "pass",
+        section=redact(thread.findings_section(everything)),
+        fingerprints=tuple(workflow.fingerprint(s.entry.file, s.entry.issue) for s in open_now),
+        quiet=sum(e.kind == "finding" and e.status == "deferred" for e in added),
+        disputed=thread.dispute_gate(everything),
+    )
+
+
+def _record_work(job: _Job, ran: _Ran, step: str, doc: Doc[Ticket], output: WorkOutput) -> None:
+    """Append a work step's replies and comment to the thread (the caller holds the project
+    lock); `## Findings` then shows the replied findings' new state."""
+    entries = thread.load(job.paths, job.slug, job.ticket_id)
+    added = thread.record_work(
+        entries, output, by=_by(ran.pick), loop=ran.loop, step=step, now=utc_now()
+    )
+    thread.add(job.paths, job.slug, job.ticket_id, added)
+    if any(e.kind == "reply" for e in added):
+        section = doc.sections.get("Findings", "")
+        doc.sections["Findings"] = thread.refreshed(section, [*entries, *added])
+
+
+def _disputed(
+    job: _Job,
+    doc: Doc[Ticket],
+    state: TicketState,
+    resolved: Settings,
+    reason: str,
+    events: list[Event],
+) -> JobEnd:
+    """A finding upheld after its second dispute goes to the user, both sides quoted: a gate,
+    or parked in Auto mode. The ticket stays at its review until `kengash approve` rules
+    (SP23 spec §6.7); the caller holds the project lock and records `events`."""
+    state.approval = "dispute"
+    status = workflow.PARKED if resolved.loop_start == "auto" else workflow.NEEDS_APPROVAL
+    job.parked = status == workflow.PARKED
+    found = reason.split(" ", 1)[0]
+    data = {"type": "ticket.disputed", "project": job.slug, "ticket": job.ticket_id}
+    events.append(Event.model_validate({**data, "finding": found, "reason": reason}))
+    kind = PARKED_EVENT if job.parked else None
+    events.append(_set_status(job.paths, job.slug, doc, status, reason, kind=kind))
+    return JobEnd(status, reason)
 
 
 def _halt(

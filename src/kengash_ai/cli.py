@@ -843,16 +843,31 @@ def approve_ticket(
     tokens: Annotated[int | None, typer.Option("--tokens", min=1, help="Tokens to add.")] = None,
     note: Annotated[
         str | None,
-        typer.Option("--note", help="Answer to the ticket's BLOCKED line; the next step reads it."),
+        typer.Option(
+            "--note",
+            help="Answer to the ticket's BLOCKED line, or your ruling on a disputed finding "
+            "(upholds it); the next step reads it.",
+        ),
+    ] = None,
+    drop: Annotated[
+        list[str] | None,
+        typer.Option("--drop", help="Withdraw a finding of the ticket's thread (F3); repeatable."),
     ] = None,
     project: Only = None,
     by: By = "unknown",
     as_json: AsJson = False,
 ) -> None:
-    """Open an approval gate: the approve step, a loop cap, a token cap or a BLOCKED line."""
+    """Open an approval gate: the approve step, a loop cap, a token cap, a BLOCKED line or a
+    disputed finding."""
     with _errors():
         approved = controls.approve_ticket(
-            ticket_id, loops=loops, tokens=tokens, project=project, by=by, note=note
+            ticket_id,
+            loops=loops,
+            tokens=tokens,
+            project=project,
+            by=by,
+            note=note,
+            drop=drop or [],
         )
         relay.advance_quietly()  # an approval can merge, which can free the next tickets
     if as_json:

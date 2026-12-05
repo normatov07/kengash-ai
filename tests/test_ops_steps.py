@@ -26,11 +26,22 @@ REVIEW_FAIL = {
             "file": "retry.py",
             "line": 1,
             "issue": "no jitter",
-            "fix": "add jitter",
+            "fix": "add random jitter",
+            "why": "clients retry in step",
         }
     ],
 }
-REVIEW_PASS = {"verdict": "pass", "summary": "Good.", "findings": []}
+# a verdict on F1 answers the thread after REVIEW_FAIL; a first review drops it (SP23)
+REVIEW_PASS = {
+    "verdict": "pass",
+    "summary": "Good.",
+    "findings": [],
+    "verdicts": [{"finding": "F1", "status": "addressed", "note": "jitter added"}],
+}
+FINDING_LINE = (
+    "- F1 · medium · retry.py:1 · no jitter · why: clients retry in step · "
+    "fix: add random jitter · open"
+)
 
 
 def test_one_step_writes_handoff_log_tokens_and_session(
@@ -98,7 +109,7 @@ def test_a_failing_review_writes_findings_and_recirculates(
     steps.run_job("7b55e0c1", steps=3)
     doc = engine.ticket()
     assert (doc.meta.loop, doc.meta.step) == (2, "implement")
-    assert doc.sections["Findings"] == "- medium · retry.py:1 · no jitter · add jitter"
+    assert doc.sections["Findings"] == FINDING_LINE
     assert engine.state().streaks == {"review_code": {fingerprint("retry.py", "no jitter"): 1}}
 
 
@@ -350,7 +361,7 @@ def test_a_custom_review_step_sends_the_ticket_back(
     steps.run_job("7b55e0c1", steps=3)
     doc = engine.ticket()
     assert (doc.meta.loop, doc.meta.step) == (2, "implement")
-    assert doc.sections["Findings"] == "- medium · retry.py:1 · no jitter · add jitter"
+    assert doc.sections["Findings"] == FINDING_LINE
     assert doc.meta.sessions["helper"].id
 
 

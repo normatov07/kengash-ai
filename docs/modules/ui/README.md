@@ -55,3 +55,4 @@ The local web UI (SP5 spec; system spec §9): a FastAPI app on `127.0.0.1` that 
 - 2026-10-26: three provider cards (claude, codex, antigravity); the not-supported card is gone (SP7).
 - 2026-12-04: Settings and Workflow pick `loop_at_cap` from a select (retry once fresh then park, ask, park) in place of the ask-at-cap checkbox (SP22).
 - 2026-12-04: the Ticket screen offers `Grant +N loops` on a ticket parked at its loop cap (SP22 review).
+- 2026-12-05: the Ticket screen's findings read the thread's `F<n> · severity · file:line · issue · why: … · fix: … · state` lines (id, why and state shown) and the older `severity · file:line · issue · fix` ones (SP23).

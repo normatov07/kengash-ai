@@ -1,7 +1,8 @@
 """Review threads (SP23): the state of each finding from its entries, what a review or an
 implementer must answer, the entries a step adds, and the thread text a prompt carries."""
 
-from collections.abc import Collection
+import re
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
@@ -12,11 +13,14 @@ from kengash_ai.ops import records
 from kengash_ai.store import documents, threads
 from kengash_ai.store.locks import locked
 from kengash_ai.store.paths import StorePaths
+from kengash_ai.store.redact import redact
 
 State = Literal["open", "fixed", "disputed", "resolved", "withdrawn", "deferred"]
 UNRESOLVED: tuple[State, ...] = ("open", "fixed", "disputed")
 MIN_FIX_WORDS = 3
 DECISIONS_FILE = "DECISIONS"
+LINE = re.compile(r"^- F[0-9]+ · ")  # a `## Findings` line made from the thread
+WITHDRAWN = "withdrawn by the user"
 
 
 @dataclass
@@ -218,6 +222,45 @@ def findings_section(entries: list[ThreadEntry]) -> str:
     return "\n".join(_line(item) for item in unresolved(entries))
 
 
+def refreshed(section: str, entries: list[ThreadEntry]) -> str:
+    """A ticket's `## Findings` with the thread's lines made anew from `entries`, redacted;
+    lines a check or a merge wrote there stay."""
+    others = [line for line in section.splitlines() if line.strip() and not LINE.match(line)]
+    return redact("\n".join([*findings_section(entries).splitlines(), *others]))
+
+
+def rulings(
+    entries: list[ThreadEntry],
+    *,
+    drop: Sequence[str],
+    note: str | None,
+    dispute: bool,
+    loop: int,
+    step: str,
+    now: datetime,
+) -> list[ThreadEntry]:
+    """The user's rulings at a gate: each dropped finding withdrawn (with the note, if any); a
+    note alone upholds the finding in dispute at a dispute gate, and elsewhere is a ruling on
+    no finding."""
+    made: list[ThreadEntry] = []
+
+    def add(**fields: object) -> None:
+        made.append(
+            _entry([*entries, *made], now, kind="ruling", by="user", loop=loop, step=step, **fields)
+        )
+
+    for finding_id in dict.fromkeys(drop):
+        add(finding=finding_id, status="withdrawn", text=note or WITHDRAWN)
+    if note and not drop:
+        found = states(entries).values()
+        disputed = [s.id for s in found if s.state in UNRESOLVED and s.upheld >= 2]
+        for finding_id in disputed if dispute else []:
+            add(finding=finding_id, status="upheld", text=note)
+        if not (dispute and disputed):
+            add(text=note)
+    return made
+
+
 def _said(entry: ThreadEntry) -> str:
     what = f"{entry.kind} {entry.status}".strip()
     return f"  - #{entry.n} {entry.by} {what}: {entry.text}".rstrip(": ")
@@ -275,10 +318,17 @@ def load(paths: StorePaths, slug: str, ticket_id: str) -> list[ThreadEntry]:
     return threads.read(paths.project(slug).thread(ticket_id))
 
 
+TEXT_FIELDS = ("issue", "why", "fix", "text")
+
+
 def add(paths: StorePaths, slug: str, ticket_id: str, entries: list[ThreadEntry]) -> None:
-    """Append entries; the caller holds the project lock."""
+    """Append entries, secrets redacted; the caller holds the project lock."""
     if entries:
-        threads.append(paths.project(slug).thread(ticket_id), entries)
+        kept = [
+            e.model_copy(update={name: redact(getattr(e, name)) for name in TEXT_FIELDS})
+            for e in entries
+        ]
+        threads.append(paths.project(slug).thread(ticket_id), kept)
 
 
 def comment(

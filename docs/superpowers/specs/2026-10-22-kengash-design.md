@@ -207,7 +207,7 @@ updated: 2026-10-22T12:05:00Z
 ## Scope          what this slice delivers, end to end
 ## Acceptance     - [ ] checkable criteria
 ## Handoff        latest step's notes for the next agent; replaced each step; at most 40 lines (SP22; was 15)
-## Findings       generated from the thread's unresolved findings: severity · file:line · issue · fix (SP23)
+## Findings       generated from the thread's unresolved findings: F<n> · severity · file:line · issue · why: … · fix: … · state (SP23); a check or merge failure: severity · file:line · issue · fix
 ## Decisions      lasting choices workers proposed: `- <decision>. why: … rejected: ….`; at most 6; recorded in DECISIONS.md when the ticket merges (SP16)
 ## Check output   the last failing check's digest (headline, fenced excerpt); cleared when checks pass; at most 62 lines (SP15)
 ## Log            one line per step: time · step · role · provider/model · verdict · tokens

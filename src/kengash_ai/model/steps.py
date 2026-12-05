@@ -125,7 +125,9 @@ class ReviewOutput(_Step):
 
     @model_validator(mode="after")
     def _fail_has_findings(self) -> Self:
-        if self.verdict == "fail" and not self.findings:
+        """A fail names what is wrong: a new finding, or an earlier one not addressed (SP23)."""
+        upheld = any(v.status == "not_addressed" for v in self.verdicts)
+        if self.verdict == "fail" and not self.findings and not upheld:
             raise ValueError("a failing verdict needs findings")
         return self
 

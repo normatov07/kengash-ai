@@ -16,6 +16,7 @@ from kengash_ai.model import (
     SentBack,
     Settings,
     SlotEntry,
+    ThreadEntry,
     Ticket,
     UserError,
     WorkerRecord,
@@ -31,6 +32,7 @@ from kengash_ai.ops import (
     records,
     slots,
     steps,
+    thread,
     watch,
 )
 from kengash_ai.store import documents, runtime, storegit
@@ -134,6 +136,11 @@ def spawn_worker(paths: StorePaths, slug: str, ticket_id: str, steps: int | None
 
 
 RESOLVED = "the user resolved what you were blocked on"
+RULE = (
+    "{id} waits for your ruling on a disputed finding: --note TEXT upholds it, "
+    "--drop <finding> withdraws it"
+)
+PARKABLE = ("loop_cap", "dispute")  # what a ticket parked in Auto mode may wait for
 
 
 def approve_ticket(
@@ -144,9 +151,13 @@ def approve_ticket(
     project: str | None,
     by: str,
     note: str | None = None,
+    drop: Sequence[str] = (),
 ) -> Approved:
-    """Open an approval gate: more loops, more tokens, the approve step passed, or a blocked
-    step going on with the user's `note` in its next prompt (SP15 spec §3.8)."""
+    """Open an approval gate: more loops, more tokens, the approve step passed, a blocked step
+    going on with the user's `note` in its next prompt (SP15 spec §3.8), or the user's ruling
+    on a disputed finding. `note` and each finding in `drop` are rulings in the ticket's
+    thread: `drop` withdraws a finding, a note alone at a dispute gate upholds the finding in
+    dispute (SP23 spec §6.7)."""
     paths = StorePaths.default()
     slug, _ = records.locate_ticket(paths, ticket_id, project)
     resolved = settings.load(paths, slug)
@@ -155,25 +166,31 @@ def approve_ticket(
         ticket = doc.meta
         state = runtime.load_ticket_state(paths, ticket_id)
         approval = state.approval
-        capped = ticket.status == workflow.PARKED and approval == "loop_cap"  # SP22
+        capped = ticket.status == workflow.PARKED and approval in PARKABLE  # SP22, SP23
         if (ticket.status != workflow.NEEDS_APPROVAL and not capped) or approval is None:
             raise UserError(f"{ticket_id} is not waiting for approval")
-        if approval == "dispute":
-            raise UserError(
-                f"{ticket_id} waits for a ruling on a disputed finding, not an approval"
-            )
-        if note is not None and approval != "blocked":
-            raise UserError("--note answers a blocked ticket")
+        if approval == "dispute" and note is None and not drop:
+            raise UserError(RULE.format(id=ticket_id))
+        if note is not None and approval not in ("blocked", "dispute"):
+            raise UserError("--note answers a blocked ticket or a disputed finding")
+        said = records.one_line(note, "note") if note is not None else None
+        entries = _rule(paths, slug, doc, approval, said, drop)
         answer: str | None = None
         if approval == "blocked":
-            answer = records.one_line(note, "note") if note is not None else RESOLVED
+            answer = said if said is not None else RESOLVED
             state.sent_back = SentBack(step="user", summary=answer)
-            said = prompts.sent_back_line(state.sent_back, check=False)
+            line = prompts.sent_back_line(state.sent_back, check=False)
             # the Handoff keeps the answer for every later step, not only the next one
             handoff = doc.sections.get("Handoff", "").rstrip("\n")
-            doc.sections["Handoff"] = f"{handoff}\n{said}" if handoff else said
+            doc.sections["Handoff"] = f"{handoff}\n{line}" if handoff else line
         progress = lifecycle.progress_for(resolved, ticket, state)
-        routed = workflow.approve(resolved, progress, approval, loops=loops, tokens=tokens)
+        if approval == "dispute":
+            answer = said
+            routed, upheld = _ruled(resolved, progress, entries)
+            if said is not None and upheld:  # the next editing step reads the user's answer
+                state.sent_back = SentBack(step="user", summary=said)
+        else:
+            routed = workflow.approve(resolved, progress, approval, loops=loops, tokens=tokens)
         lifecycle.apply_progress(resolved, doc, state, routed.progress)
         state.approval = None
         decision = routed.decision
@@ -181,6 +198,10 @@ def approve_ticket(
         events: list[Event] = []
         restart = isinstance(decision, workflow.Run)
         if isinstance(decision, workflow.Run):
+            if decision.fresh:  # a ruling that leaves the ticket at its cap escalates
+                ticket.sessions.pop(resolved.role_of(decision.step) or "", None)
+                if resolved.kind_of(decision.step) == "edit":
+                    state.prior_attempts = ticket.loop - 1
             ticket.status = lifecycle.step_status(resolved, decision.step)
             if _clash(paths, slug, resolved, ticket, decision.step) is not None:
                 ticket.status = WAITING_PATHS  # its job takes the paths when free (SP16)
@@ -205,6 +226,7 @@ def approve_ticket(
             loops=loops,
             tokens=tokens,
             note=answer,
+            dropped=list(dict.fromkeys(drop)),
             status=ticket.status,
             by=by,
         )
@@ -217,6 +239,53 @@ def approve_ticket(
         return Approved(ticket_id, slug, merging.merge_if_clean(paths, slug, ticket_id, by=by))
     shown = watch.open_ticket(paths, slug, ticket_id) if restart else ""
     return Approved(ticket_id, slug, ticket.status, shown)
+
+
+def _rule(
+    paths: StorePaths,
+    slug: str,
+    doc: Doc[Ticket],
+    approval: str,
+    note: str | None,
+    drop: Sequence[str],
+) -> list[ThreadEntry]:
+    """Write the user's rulings to the ticket's thread and refresh its `## Findings`; the
+    thread afterwards. A finding the thread does not hold, or a dispute the rulings leave
+    open, is refused before anything is written (the caller holds the project lock)."""
+    ticket = doc.meta
+    entries = thread.load(paths, slug, ticket.id)
+    unknown = [found for found in drop if found not in thread.states(entries)]
+    if unknown:
+        raise UserError(f"{ticket.id} has no finding {', '.join(unknown)}")
+    made = thread.rulings(
+        entries,
+        drop=drop,
+        note=note,
+        dispute=approval == "dispute",
+        loop=ticket.loop,
+        step=ticket.step or "",
+        now=utc_now(),
+    )
+    everything = [*entries, *made]
+    still = thread.dispute_gate(everything) if approval == "dispute" else None
+    if still is not None:
+        found = still.split(" ", 1)[0]
+        raise UserError(f"{found} is still disputed: --drop {found} withdraws it")
+    if made:
+        thread.add(paths, slug, ticket.id, made)
+        doc.sections["Findings"] = thread.refreshed(doc.sections.get("Findings", ""), everything)
+    return everything
+
+
+def _ruled(
+    resolved: Settings, progress: workflow.Progress, entries: list[ThreadEntry]
+) -> tuple[workflow.Routed, bool]:
+    """The disputed review's outcome once the user ruled, and whether a finding stays open:
+    then it fails (back to its `on_fail` step), else it passes."""
+    open_now = [item for item in thread.states(entries).values() if item.state == "open"]
+    fingerprints = tuple(workflow.fingerprint(i.entry.file, i.entry.issue) for i in open_now)
+    outcome = workflow.Outcome("fail" if open_now else "pass", fingerprints)
+    return workflow.after(resolved, progress, outcome), bool(open_now)
 
 
 def park_ticket(ticket_id: str, why: str, *, project: str | None, by: str) -> Parked:

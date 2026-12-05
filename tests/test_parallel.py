@@ -5,7 +5,8 @@ SP16 spec §3.7, §3.8)."""
 from collections.abc import Callable
 
 from conftest import Engine, Events, FakeClis
-from test_lifecycle import REVIEW_PASS, wait_until
+from test_lifecycle import wait_until
+from test_ops_steps import REVIEW_PASS
 from typer.testing import CliRunner
 
 from kengash_ai.cli import app
