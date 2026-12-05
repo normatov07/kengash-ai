@@ -48,7 +48,7 @@ def advance(paths: StorePaths) -> list[str]:
         _keep(paths, [])
         intent.scopes = []
     # a loop claimed before the relay existed, or whose conductor has gone quiet, still counts
-    leased = [lease.project or ALL for lease in leases.live(paths)]
+    leased = _leased(paths)
     started: list[str] = []
     for scope in dict.fromkeys([*intent.scopes, *leased]):
         with contextlib.suppress(KengashError):  # a removed project is handled just below
@@ -115,7 +115,7 @@ def covered(paths: StorePaths) -> list[str]:
 
 def forget_unleased(paths: StorePaths) -> None:
     """Drop the scopes no live loop holds: `loop release` by a conductor whose lease is gone."""
-    held = {lease.project or ALL for lease in leases.live(paths)}
+    held = set(_leased(paths))
     _keep(paths, [scope for scope in runtime.load_relay(paths).scopes if scope in held])
 
 
@@ -126,6 +126,16 @@ def advance_quietly(paths: StorePaths | None = None) -> list[str]:
     except Exception:  # whatever went wrong here, the ticket itself is finished
         traceback.print_exc()
         return []
+
+
+def _leased(paths: StorePaths) -> list[str]:
+    """The scopes of every live lease: each project it holds, or `all` for one from before
+    SP23 over every project."""
+    scopes: list[str] = []
+    for lease in leases.live(paths):
+        held = leases.covers(lease)
+        scopes += [ALL] if held is None else held
+    return scopes
 
 
 def _relays(paths: StorePaths, slug: str) -> bool:

@@ -102,7 +102,7 @@ def test_loop_commands_print_the_scope_first(
     claim = run_in(monkeypatch, places["outside"], ["loop", "claim"])
     first, second = claim.stdout.splitlines()[:2]
     assert first == "scope: all (1 project)"
-    assert second.startswith("loop claimed: all projects")
+    assert second.startswith("loop claimed: payments-api")
 
 
 def test_next_outside_any_project_counts_every_registered_project(

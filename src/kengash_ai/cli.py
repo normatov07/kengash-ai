@@ -994,7 +994,10 @@ def loop_claim(
     with _errors():
         scope, label = _scope(project, all_)
         result = loops.claim(scope, take_over=take_over)
-    _emit(result, as_json, f"{label}\n" + _watched(f"loop claimed: {result.scope}", result.watch))
+    held = ", ".join(result.held) or result.scope
+    lines = [label, _watched(f"loop claimed: {held}", result.watch)]
+    lines += [f"skipped {slug}: {who}" for slug, who in result.skipped]
+    _emit(result, as_json, "\n".join(lines))
 
 
 @loop_app.command("release")

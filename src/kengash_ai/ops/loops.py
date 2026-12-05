@@ -22,6 +22,7 @@ class LeaseView:
     seen: datetime
     mine: bool  # held by the conductor asking
     line: str  # `loop running: …`, or `this session holds the loop on <scope>`
+    covered: list[str] | None = None  # the projects it holds; None: every project (pre-SP23)
 
 
 @dataclass
@@ -29,6 +30,8 @@ class Claimed:
     scope: str
     new: bool  # False: the conductor's own lease, refreshed
     watch: str = ""  # a new loop's dashboard tab, or the command to open it (SP13)
+    held: list[str] = field(default_factory=list)  # the projects the loop now holds (SP23)
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # (slug, who holds it)
 
 
 @dataclass
@@ -58,7 +61,15 @@ def views(paths: StorePaths, me: Conductor | None) -> list[LeaseView]:
         )
         found.append(
             LeaseView(
-                lease.pid, lease.agent, lease.project, scope, lease.started, lease.seen, mine, line
+                lease.pid,
+                lease.agent,
+                lease.project,
+                scope,
+                lease.started,
+                lease.seen,
+                mine,
+                line,
+                leases.covers(lease),
             )
         )
     return found
@@ -67,10 +78,10 @@ def views(paths: StorePaths, me: Conductor | None) -> list[LeaseView]:
 def claim(project: str | None, *, take_over: bool = False) -> Claimed:
     """Take the loop over `project` (None: every project) for the calling conductor."""
     paths = StorePaths.default()
-    new = leases.claim(paths, project, conductors.conductor(), take_over=take_over)
+    result = leases.claim(paths, project, conductors.conductor(), take_over=take_over)
     relay.note_claim(paths, project)
-    shown = watch.open_dashboard(paths, project) if new else ""
-    return Claimed(leases.scope_name(project), new, shown)
+    shown = watch.open_dashboard(paths, project) if result.new else ""
+    return Claimed(leases.scope_name(project), result.new, shown, result.held, result.skipped)
 
 
 def release(*, force: bool = False) -> Released:
@@ -85,10 +96,17 @@ def release(*, force: bool = False) -> Released:
             relay.forget_unleased(paths)
             return Released(None)
         if not force:
-            runnable = queue.compute(paths, own.project).runnable
+            held = leases.covers(own)
+            runnable = [
+                ticket
+                for slug in (held if held is not None else [None])
+                for ticket in queue.compute(paths, slug).runnable
+            ]
             if runnable:
                 raise UserError(f"not released: {len(runnable)} runnable; run: kengash next")
-            waiting_now = waiting.slot_wait(paths, records.scope(paths, own.project))
+            waiting_now = waiting.slot_wait(
+                paths, held if held is not None else records.scope(paths, None)
+            )
             if waiting_now:
                 raise UserError(
                     f"not released: {waiting_now} ready, waiting for a slot; run: kengash wait"
@@ -104,6 +122,6 @@ def status(project: str | None) -> LoopStatus:
     found = [
         view
         for view in views(paths, conductors.conductor())
-        if leases.overlaps(view.project, project)
+        if project is None or view.covered is None or project in view.covered
     ]
     return LoopStatus(found, settings.load(paths, project).loop_start, relay.covered(paths))

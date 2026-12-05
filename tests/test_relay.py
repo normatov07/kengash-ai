@@ -194,7 +194,7 @@ def test_a_release_without_a_lease_forgets_the_scopes_no_lease_covers(
     store_paths: StorePaths, registered_repo: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     runtime.save_relay(store_paths, RelayIntent(scopes=["all", "payments-api"]))
-    held = SimpleNamespace(project="payments-api")
+    held = SimpleNamespace(project="payments-api", projects=[])
     monkeypatch.setattr(leases, "live", lambda paths: [held])
     assert loops.release().scope is None
     assert runtime.load_relay(store_paths).scopes == ["payments-api"]

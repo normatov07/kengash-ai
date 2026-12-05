@@ -105,6 +105,7 @@ def wait(project: str | None, *, timeout: float, poll_s: float = 1.0) -> WaitRes
         leases.check(paths, project, me)
     check_workers(paths)
     ping(paths, project, me)
+    slugs = _held(paths, me, slugs)
     cursor = runtime.load_cursor(paths, scope)
     if cursor is None:
         cursor = journal.end(paths)  # saved before the scan, so no gate slips between them
@@ -119,6 +120,7 @@ def wait(project: str | None, *, timeout: float, poll_s: float = 1.0) -> WaitRes
             # taken over while polling: stop before reading the scope's events (SP11 §4.9)
             leases.check(paths, project, me)
             leases.claim(paths, project, me)  # nobody else holds it: take the scope back
+        slugs = _held(paths, me, records.scope(paths, project))  # the lease may have grown
         # checked before the read: a worker journals its last event before it exits, so once
         # nothing runs, every event that ended the work is already in the journal
         running = _running(paths, slugs)
@@ -137,6 +139,14 @@ def wait(project: str | None, *, timeout: float, poll_s: float = 1.0) -> WaitRes
             return WaitResult(timed_out=True, progress=progress_ops.running(paths, slugs))
         time.sleep(min(poll_s, remaining))
         check_workers(paths)
+
+
+def _held(paths: StorePaths, me: conductors.Conductor, slugs: list[str]) -> list[str]:
+    """The slugs of `slugs` a detected conductor's own lease holds; every one for any other
+    caller, or for a lease from before SP23 over every project."""
+    own = leases.own_lease(paths, me) if me.detected else None
+    held = leases.covers(own) if own is not None else None
+    return slugs if held is None else [slug for slug in slugs if slug in held]
 
 
 def slot_wait(paths: StorePaths, slugs: list[str]) -> int:

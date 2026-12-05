@@ -35,7 +35,7 @@ def test_claim_prints_and_a_second_conductor_exits_6(as_conductor: As) -> None:
     first = runner.invoke(app, ["loop", "claim", "--all"])
     assert (first.exit_code, first.stdout) == (
         0,
-        "scope: all (1 project)\nloop claimed: all projects (watch: kengash watch)\n",
+        "scope: all (1 project)\nloop claimed: payments-api (watch: kengash watch)\n",
     )
     as_conductor(ME)
     second = runner.invoke(app, ["loop", "claim", "-p", "payments-api"])

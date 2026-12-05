@@ -26,7 +26,7 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 ## Invariants
 
 - Status and action commands print at most 5 lines by default; `--json` gives full output (spec §6).
-- `loop claim [-p] [--take-over]` (`loop claimed: <scope>`; exit 6 `loop running: <agent> pid <pid> on <scope>, seen <age>; if that loop has ended: kengash loop claim --take-over`), `loop release [--force]` (`loop released: <scope>`, `no loop held here`, exit 1 `not released: N runnable; run: kengash next` or `not released: N ready, waiting for a slot; run: kengash wait`), `loop status [-p]` (a line per live lease, `loop running: …` or `this session holds the loop on <scope>`, else `no loop running`; then `loop_start: ask|auto`), each with `--json` (SP11 spec §4.8).
+- `loop claim [-p] [--take-over]` (`loop claimed: <held projects, comma-separated>`, then `skipped <slug>: <holder>` for each project another loop holds; exit 6 only when none is free: `loop running: <agent> pid <pid> on <scope>, seen <age>; if that loop has ended: kengash loop claim --take-over`), `loop release [--force]` (`loop released: <scope>`, `no loop held here`, exit 1 `not released: N runnable; run: kengash next` or `not released: N ready, waiting for a slot; run: kengash wait`), `loop status [-p]` (a line per live lease, `loop running: …` or `this session holds the loop on <scope>`, else `no loop running`; then `loop_start: ask|auto`), each with `--json` (SP11 spec §4.8).
 - Exit codes: 0 ok · 1 error · 2 usage · 3 wait timeout · 4 setup needed · 5 user decision needed · 6 another loop covers the scope.
 - `cli` imports only `ops` and `model` (spec §3.1).
 
@@ -68,3 +68,4 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 - 2026-12-05: `approve --drop F3` (repeatable) withdraws findings of the ticket's thread; `--note` also rules on a disputed finding (SP23).
 - 2026-12-05: scoped commands print their scope first and take `--all/-A` (SP23).
 - 2026-12-05: a deleted current folder (a merged ticket's worktree) scopes to every project (SP23).
+- 2026-12-05: `loop claim` prints the held projects and a `skipped <slug>: <holder>` line per skip (SP23).
