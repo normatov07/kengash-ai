@@ -68,7 +68,10 @@ def scope_for(
         return resolve_slug(project, cwd, paths)
     if not paths.registry.exists():
         return None
-    return resolve_slug(None, cwd, paths)
+    try:
+        return resolve_slug(None, cwd, paths)
+    except (UserError, OSError):  # a folder that cannot be read covers every project
+        return None
 
 
 def scope_label(paths: StorePaths, scope: str | None) -> str:

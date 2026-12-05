@@ -67,3 +67,4 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 - 2026-12-04: `stats --json` carries `lead.shares` (SP22 review).
 - 2026-12-05: `approve --drop F3` (repeatable) withdraws findings of the ticket's thread; `--note` also rules on a disputed finding (SP23).
 - 2026-12-05: scoped commands print their scope first and take `--all/-A` (SP23).
+- 2026-12-05: a deleted current folder (a merged ticket's worktree) scopes to every project (SP23).

@@ -152,3 +152,16 @@ def test_json_results_carry_the_scope(
     assert json.loads(here.stdout)["scope"] == "payments-api"
     anywhere = run_in(monkeypatch, places["not_git"], [*command, *extra, "--json"])
     assert json.loads(anywhere.stdout)["scope"] == "all"
+
+
+def test_a_deleted_current_folder_scopes_to_every_project(
+    monkeypatch: pytest.MonkeyPatch, places: dict[str, Path], tmp_path: Path
+) -> None:
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    result = runner.invoke(app, ["next"])
+    assert result.exit_code == 0
+    assert result.stdout.splitlines()[0] == "scope: all (1 project)"
+    assert workspace.scope_for(None, False, gone) is None

@@ -568,7 +568,11 @@ AllProjects = Annotated[bool, typer.Option("--all", "-A", help="Every project, e
 def _scope(project: str | None, all_: bool) -> tuple[str | None, str]:
     """What a command covers (SP23): the slug or None for every project, and the first line
     of its text output."""
-    return workspace.scoped(project, all_, Path.cwd())
+    try:
+        here = Path.cwd()
+    except OSError:  # the shell's folder was deleted, e.g. a merged ticket's worktree
+        here = Path(Path().anchor or "/")
+    return workspace.scoped(project, all_, here)
 
 
 def _capped(lines: list[str], command: str, limit: int = MAX_LINES) -> list[str]:
