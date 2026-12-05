@@ -6,6 +6,8 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, field_validator, model_validator
 
+from kengash_ai.model.core import Mode
+
 STEP_ROLES: dict[str, str | None] = {
     "plan": "planner",
     "review_plan": "plan-reviewer",
@@ -317,6 +319,7 @@ class Settings(_Section):
     loop_ask_at_cap: bool = True  # pre-SP22; read for one release: false means park
     loop_count_rejected_review: bool = True
     stall_repeat: int = Field(2, ge=1)
+    mode: Mode = "team"  # solo | lead | team (SP23)
     loop_start: Literal["ask", "auto"] = "ask"  # auto: the loop starts once tickets are added
     checks: Checks = Field(default_factory=Checks)
     grill: Grill = Field(default_factory=Grill)

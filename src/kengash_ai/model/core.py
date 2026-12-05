@@ -2,9 +2,11 @@
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import AfterValidator, StringConstraints
+
+Mode = Literal["solo", "lead", "team"]  # how a ticket runs (SP23)
 
 ShortId = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{8}$")]
 

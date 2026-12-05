@@ -158,6 +158,10 @@ def approve_ticket(
         capped = ticket.status == workflow.PARKED and approval == "loop_cap"  # SP22
         if (ticket.status != workflow.NEEDS_APPROVAL and not capped) or approval is None:
             raise UserError(f"{ticket_id} is not waiting for approval")
+        if approval == "dispute":
+            raise UserError(
+                f"{ticket_id} waits for a ruling on a disputed finding, not an approval"
+            )
         if note is not None and approval != "blocked":
             raise UserError("--note answers a blocked ticket")
         answer: str | None = None

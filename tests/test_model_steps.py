@@ -52,7 +52,7 @@ def test_output_schemas_are_strict_and_match_the_models() -> None:
             assert node["additionalProperties"] is False
             assert sorted(node["required"]) == sorted(node["properties"])
     finding = OUTPUT_SCHEMAS["review"]["properties"]["findings"]["items"]
-    assert set(finding["properties"]) == set(Finding.model_fields)
+    assert set(finding["properties"]) == set(Finding.model_fields) - {"id"}  # kengash assigns id
     for kind in ("work", "plan"):
         item = OUTPUT_SCHEMAS[kind]["properties"]["decisions"]["items"]
         assert set(item["properties"]) == set(Decision.model_fields)

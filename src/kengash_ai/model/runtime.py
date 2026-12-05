@@ -112,7 +112,7 @@ class TicketState(_Runtime):
 
     streaks: dict[str, dict[str, int]] = Field(default_factory=dict)
     plan_rounds: int = 0
-    approval: Literal["loop_cap", "token_cap", "approve_step", "blocked"] | None = None
+    approval: Literal["loop_cap", "token_cap", "approve_step", "blocked", "dispute"] | None = None
     start_commit: str | None = None
     totals: dict[str, Usage] = Field(default_factory=dict)
     running: Running | None = None
@@ -126,6 +126,9 @@ class TicketState(_Runtime):
     conflict_turns: int = 0  # send-backs for a conflict so far
     auto_retries: int = 0  # times Auto mode restarted this ticket after a failure (SP21)
     escalated: bool = False  # it took its one fresh retry at a cap or stall (SP22)
+    thread_seen: dict[str, int] = Field(default_factory=dict)  # role → last thread entry shown
+    prior_attempts: int = 0  # set for an escalation round's fresh session (SP23)
+    worker_round: bool = False  # a solo ticket's escalation round runs on a worker (SP23)
 
 
 class RelayIntent(_Runtime):
@@ -152,8 +155,22 @@ class LoopLease(_Runtime):
     agent: str
     command: str = ""  # the process name at claim time; a reused pid runs something else
     project: str | None = None  # None: every project
+    projects: list[str] = Field(default_factory=list)  # the projects this lease holds (SP23)
     started: datetime = Field(default_factory=utc_now)
     seen: datetime = Field(default_factory=utc_now)
+
+
+class SessionHold(_Runtime):
+    """A conductor-held session for one ticket (SP23): its key, pid and step."""
+
+    ticket: str
+    project: str
+    key: str
+    pid: int
+    agent: str
+    command: str = ""
+    step: str
+    since: datetime = Field(default_factory=utc_now)
 
 
 class UiRecord(_Runtime):

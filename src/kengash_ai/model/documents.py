@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from kengash_ai.model.core import Folder, Gate, Importance, ShortId, Title
+from kengash_ai.model.core import Folder, Gate, Importance, Mode, ShortId, Title
 
 PLAN_SECTIONS = (
     "Prompt",
@@ -113,6 +113,7 @@ class Ticket(_Schema):
     status: str
     step: str | None = None
     gate: Gate = Gate.afk
+    mode: Mode | None = None  # None: the project setting
     loop: int = 1
     loop_max: int
     tokens: int = 0
