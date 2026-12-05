@@ -8,14 +8,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import test_sp22_lean as lean
 from conftest import Engine, FakeClis, git
 from test_ops_steps import REVIEW_FAIL
 from typer.testing import CliRunner
 
 from kengash_ai import journal, settings
 from kengash_ai.cli import app
-from kengash_ai.model import Doc, SessionHold, Ticket
-from kengash_ai.ops import agents, controls, queue, relay, slots, steps, views
+from kengash_ai.model import Doc, SessionHold, Ticket, UserError
+from kengash_ai.ops import agents, controls, merging, queue, relay, slots, steps, tickets, views
 from kengash_ai.store import StorePaths, documents, runtime
 
 SLUG = "payments-api"
@@ -23,6 +24,19 @@ TICKET = "7b55e0c1"
 SESSION = "in_process/session"
 WAITING = f"waiting for a session: kengash take {TICKET}"
 IMPLEMENTING = "in_process/under_implementation"
+FIXED = {
+    "summary": "Added jitter.",
+    "handoff": "Jitter added.",
+    "decisions": [],
+    "replies": [{"finding": "F1", "status": "fixed", "note": "jitter added"}],
+    "comment": "",
+}
+STILL = {
+    "verdict": "fail",
+    "summary": "Still no jitter.",
+    "findings": [],
+    "verdicts": [{"finding": "F1", "status": "not_addressed", "note": "jitter is constant"}],
+}
 runner = CliRunner()
 Make = Callable[..., Doc[Ticket]]
 
@@ -74,6 +88,25 @@ def _at_review(engine: Engine, **fields: Any) -> None:
     documents.save_ticket(engine.paths.project(SLUG), doc)
 
 
+def _escalation_round(engine: Engine, fake_clis: FakeClis) -> None:
+    """The escalation round runs on a worker on the escalate model, its review fails again,
+    and the next, ordinary implement round waits for the session."""
+    fake_clis.queue(
+        "claude", stdout=fake_clis.claude_output(FIXED), edits={"retry.py": "jitter = 1\n"}
+    )
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(STILL))
+    assert steps.run_job(TICKET) == steps.JobEnd(SESSION, WAITING)
+    meta = engine.ticket().meta
+    assert (meta.step, meta.loop, meta.mode) == ("implement", 3, "solo")
+    assert not engine.state().worker_round
+    implement = fake_clis.calls("claude")[-2]["argv"]
+    assert implement[implement.index("--model") + 1] == "opus"  # the escalate model
+
+
+def _requeue(paths: StorePaths) -> None:
+    tickets.move_ticket(TICKET, "in_queue", "requeue", project=SLUG, by="user")
+
+
 def _dead_pid() -> int:
     done = subprocess.Popen(["true"])
     done.wait()
@@ -86,7 +119,7 @@ def test_first_claim_records_the_project_mode(
     _mode(store_paths, "lead")
     failed = _simple(make_ticket, status="in_process/failed", step="review_code", touches=["a"])
     _save(store_paths, failed)
-    result = controls.run_tickets([TICKET], by="user")
+    result = controls.run_tickets([TICKET], by="relay", handover=False)
     assert [(s.id, s.step) for s in result.started] == [(TICKET, "review_code")]
     assert _meta(store_paths).mode == "lead" and spawned == [TICKET]  # a review: a worker
     _mode(store_paths, "team")
@@ -111,7 +144,7 @@ def test_mode_change_leaves_a_claimed_ticket_alone(
         True,
     )
     skipped = controls.run_tickets([TICKET], by="relay", handover=False).skipped
-    assert skipped == {TICKET: f"needs a session: kengash take {TICKET}"} and spawned == []
+    assert skipped == {TICKET: WAITING} and spawned == []
     assert (_meta(store_paths).status, _meta(store_paths).mode) == (SESSION, "solo")
 
 
@@ -286,32 +319,148 @@ def test_solo_escalation_round_runs_on_a_worker(
     _implementer(store_paths, escalate=["claude/opus"])
     _at_review(engine, loop_max=1)
     fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))  # fails at the cap
-    fixed = {
-        "summary": "Added jitter.",
-        "handoff": "Jitter added.",
-        "decisions": [],
-        "replies": [{"finding": "F1", "status": "fixed", "note": "jitter added"}],
-        "comment": "",
-    }
-    fake_clis.queue(
-        "claude", stdout=fake_clis.claude_output(fixed), edits={"retry.py": "jitter = 1\n"}
-    )
-    again = {
-        "verdict": "fail",
-        "summary": "Still no jitter.",
-        "findings": [],
-        "verdicts": [{"finding": "F1", "status": "not_addressed", "note": "jitter is constant"}],
-    }
-    fake_clis.queue("claude", stdout=fake_clis.claude_output(again))
-    end = steps.run_job(TICKET)
-    assert end == steps.JobEnd(SESSION, WAITING)
-    meta = engine.ticket().meta
-    assert (meta.step, meta.loop, meta.mode) == ("implement", 3, "solo")
-    assert not engine.state().worker_round
-    implement = fake_clis.calls("claude")[1]["argv"]
-    assert implement[implement.index("--model") + 1] == "opus"  # the escalate model
+    _escalation_round(engine, fake_clis)
     kinds = [e.type for e in journal.read(store_paths)]
     assert [k for k in kinds if k in ("ticket.escalated", "ticket.session")] == [
         "ticket.escalated",
         "ticket.session",
     ]
+
+
+# --- fix round 1: resume, worker rounds, `run`, parking ---
+
+
+def test_resume_puts_a_paused_session_step_at_session(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths, spawned: list[str]
+) -> None:
+    _mode(store_paths, "solo")
+    _at_review(engine)
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))
+    steps.run_job(TICKET, steps=1)  # the step budget pauses it before implement
+    assert (engine.ticket().meta.status, engine.ticket().meta.step) == (
+        "in_process/paused",
+        "implement",
+    )
+    resumed = controls.resume(None, by="user")
+    assert (resumed.started, resumed.skipped, spawned) == ([], {TICKET: WAITING}, [])
+    meta = engine.ticket().meta
+    assert (meta.status, meta.step, meta.mode) == (SESSION, "implement", "solo")
+    said = [e for e in journal.read(store_paths) if e.type == "ticket.session"]
+    assert [(e.model_extra or {}).get("reason") for e in said] == [WAITING]
+    [found] = queue.compute(store_paths, SLUG).runnable
+    assert (found.id, found.provider, found.resume) == (TICKET, "session", True)
+
+
+def test_auto_retry_of_a_failed_solo_ticket_waits_at_session(
+    registered_repo: Path, store_paths: StorePaths, make_ticket: Make, spawned: list[str]
+) -> None:
+    settings.set_values(store_paths, SLUG, {"mode": "solo", "loop_start": "auto"})
+    failed = _simple(
+        make_ticket, status="in_process/failed", step="implement", mode="solo", touches=["a"]
+    )
+    _save(store_paths, failed)
+    relay.note_claim(store_paths, SLUG)
+    assert relay.advance(store_paths) == [] and spawned == []
+    assert _meta(store_paths).status == SESSION
+    assert runtime.load_ticket_state(store_paths, TICKET).auto_retries == 1
+    relay.advance(store_paths)  # a ticket already at SESSION is left as it is
+    kinds = [e.type for e in journal.read(store_paths)]
+    assert kinds.count("ticket.session") == 1
+
+
+def test_a_park_during_the_cap_review_keeps_the_escalation_round_for_a_worker(
+    engine: Engine,
+    fake_clis: FakeClis,
+    store_paths: StorePaths,
+    spawned: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _mode(store_paths, "solo")
+    _implementer(store_paths, escalate=["claude/opus"])
+    _at_review(engine, loop_max=1)
+    real, parked = steps._call, [False]
+
+    def call(job: Any, ready: Any, pick: Any) -> Any:
+        if not parked[0]:  # `kengash park` while the review runs
+            runtime.set_park(store_paths, TICKET, on=True)
+            parked[0] = True
+        return real(job, ready, pick)
+
+    monkeypatch.setattr(steps, "_call", call)
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))
+    assert steps.run_job(TICKET).status == "in_queue/parked"
+    assert (engine.ticket().meta.mode, engine.state().worker_round) == (None, True)
+    _requeue(store_paths)
+    started = controls.run_tickets([TICKET], by="relay", handover=False).started
+    assert [s.step for s in started] == ["implement"] and spawned == [TICKET]
+    _escalation_round(engine, fake_clis)
+
+
+def test_a_crashed_escalation_round_retries_on_a_worker(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths, spawned: list[str]
+) -> None:
+    _mode(store_paths, "solo")
+    _implementer(store_paths, escalate=["claude/opus"])
+    _at_review(engine, loop_max=1)
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))
+    steps.run_job(TICKET, steps=1)
+    doc = engine.ticket()  # its worker started the round, then died
+    doc.meta.status = IMPLEMENTING
+    _save(store_paths, doc)
+    steps.fail_ticket(store_paths, SLUG, TICKET, "worker died")
+    assert engine.state().worker_round
+    started = controls.run_tickets([TICKET], by="relay", handover=False).started
+    assert [s.step for s in started] == ["implement"] and spawned == [TICKET]
+    assert engine.ticket().meta.mode == "solo"
+    _escalation_round(engine, fake_clis)
+
+
+def test_a_merge_send_back_at_the_cap_gives_the_round_to_a_worker(
+    engine: Engine, store_paths: StorePaths
+) -> None:
+    _mode(store_paths, "solo")
+    _implementer(store_paths, escalate=["claude/opus"])
+    doc = engine.ticket()
+    doc.meta.mode = "solo"
+    _save(store_paths, doc)
+    lean.capped_conflict(engine, escalated=False)
+    with pytest.raises(UserError, match="sent back to implement in a fresh session"):
+        merging.merge_ticket(TICKET, project=None, by="user")
+    assert engine.state().worker_round and engine.ticket().meta.mode == "solo"
+
+
+def test_kengash_run_records_team_from_a_review_step(
+    registered_repo: Path, store_paths: StorePaths, make_ticket: Make, spawned: list[str]
+) -> None:
+    _mode(store_paths, "solo")
+    failed = _simple(make_ticket, status="in_process/failed", step="review_code", touches=["a"])
+    _save(store_paths, failed)
+    started = controls.run_tickets([TICKET], by="user").started
+    assert [s.step for s in started] == ["review_code"] and _meta(store_paths).mode == "team"
+
+
+def test_a_parked_ticket_takes_the_project_mode_at_its_next_claim(
+    registered_repo: Path, store_paths: StorePaths, make_ticket: Make, spawned: list[str]
+) -> None:
+    _mode(store_paths, "solo")
+    failed = _simple(
+        make_ticket, status="in_process/failed", step="implement", mode="solo", touches=["a"]
+    )
+    _save(store_paths, failed)
+    controls.park_ticket(TICKET, "later", project=None, by="user")
+    assert (_meta(store_paths).status, _meta(store_paths).mode) == ("in_queue/parked", None)
+    _mode(store_paths, "team")
+    _requeue(store_paths)
+    started = controls.run_tickets([TICKET], by="relay", handover=False).started
+    assert [s.step for s in started] == ["implement"] and _meta(store_paths).mode == "team"
+
+
+def test_a_merge_park_gives_up_the_mode(engine: Engine, store_paths: StorePaths) -> None:
+    doc = engine.ticket()
+    doc.meta.mode = "solo"
+    _save(store_paths, doc)
+    lean.capped_conflict(engine, escalated=True)
+    with pytest.raises(UserError, match="parked after escalation"):
+        merging.merge_ticket(TICKET, project=None, by="user")
+    meta = engine.ticket().meta
+    assert (meta.status, meta.mode) == ("in_queue/parked", None)

@@ -318,10 +318,12 @@ def _send_back(
     before = ticket.status
     at_cap = resolved.loop_at_cap
     fresh = not (free or ticket.loop < ticket.loop_max) and at_cap == "escalate"
+    state.worker_round = False  # only a fresh round below runs on a worker (SP23 spec §6.4)
     if fresh and not state.escalated:  # one fresh retry with more loops (SP22 spec §3.5)
         ticket.loop += 1
         ticket.loop_max += resolved.loop_grant
         state.escalated = True
+        state.worker_round = lifecycle.worker_round(resolved, ticket, ticket.step)
         ticket.sessions.pop(resolved.role_of(ticket.step) or "", None)
         ticket.status = "in_queue/ready"
         message = (
@@ -342,7 +344,7 @@ def _send_back(
             }
         )
     elif at_cap != "ask" and not (free or ticket.loop < ticket.loop_max):
-        ticket.status = workflow.PARKED
+        lifecycle.park(ticket)
         state.approval = "loop_cap"
         cap = f"loop cap: {ticket.loop} of {ticket.loop_max}"
         message = f"{back.head}; {ticket.id} " + (

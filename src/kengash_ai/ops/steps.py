@@ -75,7 +75,6 @@ QUOTA_WAIT_S = 900
 PROMPT_MARGIN = 2048  # room the CLI's own additions to the prompt may take
 CRASH_WAIT_S = 20  # a passing CLI fault gets this long before its one retry (SP17)
 FALLBACK_ON = ("rate_limit", "network", "crash", "stuck", "timeout", "model")
-SESSION_WAIT = "waiting for a session: kengash take {id}"
 sleep = time.sleep
 
 
@@ -223,7 +222,7 @@ def _begin(job: _Job, *, budget_left: bool) -> _Ready | JobEnd | _WaitPaths:
         resolved = settings.load(paths, job.slug)
         if runtime.park_requested(paths, job.ticket_id):
             runtime.set_park(paths, job.ticket_id, on=False)
-            return _halt(job, doc, "in_queue/parked", "parked on request")
+            return _halt(job, doc, workflow.PARKED, "parked on request")
         if runtime.pause_state(paths).covers(job.slug):
             return _halt(job, doc, "in_process/paused", "paused")
         if not budget_left:
@@ -255,11 +254,11 @@ def _begin(job: _Job, *, budget_left: bool) -> _Ready | JobEnd | _WaitPaths:
                     )
                 return _WaitPaths(holder)
             state.waiting_on = ""
-        if lifecycle.session_step(resolved, ticket, decision.step):
-            if not state.worker_round:  # a session takes the step (SP23 spec §6.3)
-                runtime.save_ticket_state(paths, job.ticket_id, state)
-                return _halt(job, doc, lifecycle.SESSION, SESSION_WAIT.format(id=job.ticket_id))
-            state.worker_round = False  # this round is the worker's; the next is the session's
+        # a session takes the step (SP23 spec §6.3), unless it is a solo escalation round
+        if lifecycle.session_step(resolved, ticket, decision.step) and not state.worker_round:
+            runtime.save_ticket_state(paths, job.ticket_id, state)
+            wait = lifecycle.SESSION_WAIT.format(id=job.ticket_id)
+            return _halt(job, doc, lifecycle.SESSION, wait)
         ticket.status = lifecycle.step_status(resolved, decision.step)
         ticket.updated = utc_now()
         documents.save_ticket(paths.project(job.slug), doc)
@@ -1206,6 +1205,11 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
         decision = routed.decision
         end: JobEnd | None = None
         if isinstance(decision, workflow.Run):
+            # a solo session cannot switch to the escalate model: a worker runs that one fresh
+            # round, and the next routed run clears the flag (SP23 spec §6.4)
+            state.worker_round = decision.fresh and lifecycle.worker_round(
+                resolved, ticket, decision.step
+            )
             if ticket.loop > ran.loop:
                 events.append(_recirculated(job, ticket, step, decision.step))
             if decision.fresh:  # one retry in a new session, not the one that went nowhere
@@ -1213,8 +1217,6 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
                 events.append(_escalated(job, ticket, step, decision.step))
                 if resolved.kind_of(decision.step) == "edit":  # its prompt says so (SP23)
                     state.prior_attempts = ticket.loop - 1
-                # a solo session cannot switch to the escalate model: a worker runs it (SP23)
-                state.worker_round = lifecycle.worker_round(resolved, ticket, decision.step)
             ticket.status = lifecycle.step_status(resolved, decision.step)
             hitl = ticket.gate is Gate.hitl
             if not workflow.edit_phase(
@@ -1359,6 +1361,8 @@ def _set_status(
     ticket = doc.meta
     before = ticket.status
     ticket.status = status
+    if status == workflow.PARKED:
+        lifecycle.park(ticket)
     if ticket.folder is Folder.done:
         ticket.step = None
     ticket.updated = utc_now()

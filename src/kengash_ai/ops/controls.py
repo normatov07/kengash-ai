@@ -18,6 +18,7 @@ from kengash_ai.model import (
     SlotEntry,
     ThreadEntry,
     Ticket,
+    TicketState,
     UserError,
     WorkerRecord,
     utc_now,
@@ -111,9 +112,10 @@ def run_tickets(
     by: str,
     handover: bool = True,
 ) -> RunResult:
-    """Claim each ticket and start its worker; a ticket that cannot start says why. A solo or
-    lead ticket whose next step a session runs is handed to workers for good (`team`), the
-    user's `kengash run`; without `handover` (the relay) it is left for a session (SP23)."""
+    """Claim each ticket and start its worker; a ticket that cannot start says why. With
+    `handover` (the user's `kengash run`) a solo or lead ticket goes to workers for good: it
+    records `team`. Without it (the relay, `resume`) a step a session runs is left to one: a
+    ready ticket stays ready, a paused, failed or stalled one waits at SESSION (SP23)."""
     if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1":
         raise NeedsSetup(SANDBOXED)
     paths = StorePaths.default()
@@ -213,11 +215,12 @@ def approve_ticket(
         events: list[Event] = []
         restart = isinstance(decision, workflow.Run)
         if isinstance(decision, workflow.Run):
+            fresh = decision.fresh  # a solo escalation round runs on a worker (SP23)
+            state.worker_round = fresh and lifecycle.worker_round(resolved, ticket, decision.step)
             if decision.fresh:  # a ruling that leaves the ticket at its cap escalates
                 ticket.sessions.pop(resolved.role_of(decision.step) or "", None)
                 if resolved.kind_of(decision.step) == "edit":
                     state.prior_attempts = ticket.loop - 1
-                state.worker_round = lifecycle.worker_round(resolved, ticket, decision.step)
             ticket.status = lifecycle.step_status(resolved, decision.step)
             if _clash(paths, slug, resolved, ticket, decision.step) is not None:
                 ticket.status = WAITING_PATHS  # its job takes the paths when free (SP16)
@@ -318,7 +321,7 @@ def park_ticket(ticket_id: str, why: str, *, project: str | None, by: str) -> Pa
         if ticket.folder is Folder.done:
             raise UserError(f"{ticket_id} is {ticket.status}; only open tickets park")
         before = ticket.status
-        ticket.status = "in_queue/parked"
+        lifecycle.park(ticket)
         ticket.updated = utc_now()
         documents.save_ticket(paths.project(slug), doc)
         slots.release(paths, ticket_id)
@@ -431,10 +434,11 @@ def _claim(
         else:
             halt = decision.decision
             return _Skip(halt.reason if isinstance(halt, workflow.Halt) else "every step passed")
-        handed = lifecycle.session_step(resolved, ticket, step)
-        if handed and not handover:
-            return _Skip(f"needs a session: kengash take {ticket_id}")
         clash = _clash(paths, slug, resolved, ticket, step)
+        # a session runs the step, unless it is a solo escalation round (SP23 spec §6.4)
+        session = lifecycle.session_step(resolved, ticket, step) and not state.worker_round
+        if session and not handover:
+            return _for_session(paths, slug, doc, state, resolved, step, clash, by=by)
         if clash is not None and ticket.folder is not Folder.in_process:
             return _Skip(f"touches overlap {clash}")  # stays ready; `next` lists it again
         role = resolved.role_of(step)
@@ -460,7 +464,8 @@ def _claim(
             slots.release(paths, ticket_id)
             return _Skip(str(exc))
         before = ticket.status
-        ticket.mode = "team" if handed else lifecycle.mode_of(resolved, ticket)
+        # the user's `kengash run` hands a solo or lead ticket to workers for good (SP23)
+        ticket.mode = "team" if handover else lifecycle.mode_of(resolved, ticket)
         if hold is not None:  # its holder is gone: the ticket is the worker's now
             runtime.drop_hold(paths, ticket_id)
         ticket.branch = branch
@@ -487,6 +492,40 @@ def _claim(
         for event in events:
             journal.append(paths, event)
     return Started(ticket_id, slug, step, provider)
+
+
+def _for_session(
+    paths: StorePaths,
+    slug: str,
+    doc: Doc[Ticket],
+    state: TicketState,
+    resolved: Settings,
+    step: str,
+    clash: str | None,
+    *,
+    by: str,
+) -> _Skip:
+    """A ticket whose next step a session runs, met without `handover` (the caller holds the
+    project lock): a ready one stays for `kengash take`; a paused, failed or stalled one waits
+    at SESSION with its step and paths, where `next` lists it to resume (SP23)."""
+    ticket = doc.meta
+    if ticket.folder is not Folder.in_process:
+        return _Skip(f"needs a session: kengash take {ticket.id}")
+    wait = lifecycle.SESSION_WAIT.format(id=ticket.id)
+    if ticket.status == lifecycle.SESSION:
+        return _Skip(wait)
+    if clash is not None:  # it would hold paths another ticket holds
+        return _Skip(f"touches overlap {clash}")
+    before = ticket.status
+    ticket.mode = lifecycle.mode_of(resolved, ticket)
+    ticket.step = step
+    ticket.status = lifecycle.SESSION
+    ticket.updated = utc_now()
+    documents.save_ticket(paths.project(slug), doc)
+    runtime.save_ticket_state(paths, ticket.id, state)
+    event = lifecycle.status_event(slug, ticket, before, wait, by=by)
+    records.record(paths, f"kengash: {ticket.id} waits for a session", event)
+    return _Skip(wait)
 
 
 def start_worker(paths: StorePaths, slug: str, ticket: Ticket, *, steps: int | None = None) -> None:

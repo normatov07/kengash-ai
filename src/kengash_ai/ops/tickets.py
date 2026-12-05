@@ -428,6 +428,8 @@ def move_ticket(ticket_id: str, target: str, why: str, *, project: str | None, b
             stopped = jobs.end(paths, ticket.id)
             slots.release(paths, ticket.id)
         ticket.status = after
+        if after == lifecycle.PARKED:
+            lifecycle.park(ticket)  # it gives up its mode (SP23)
         if ticket.folder is Folder.done:
             ticket.step = None  # a done ticket runs no step; parked or requeued ones resume
         ticket.updated = utc_now()

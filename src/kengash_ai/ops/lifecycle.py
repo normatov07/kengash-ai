@@ -12,6 +12,8 @@ DEAD_AFTER_S = 120  # a worker heartbeats every 15 s
 # a solo or lead ticket waits here for a session to `kengash take` its read or edit step; it
 # holds its paths and is not a user gate (SP23 spec §6.3)
 SESSION = "in_process/session"
+SESSION_WAIT = "waiting for a session: kengash take {id}"  # the reason a ticket waits there
+PARKED = workflow.PARKED
 SESSION_KINDS = ("read", "edit")  # the step kinds a solo or lead session runs itself
 
 EVENT_TYPES = {
@@ -57,9 +59,17 @@ def session_step(resolved: Settings, ticket: Ticket, step: str) -> bool:
     return mode_of(resolved, ticket) in ("solo", "lead") and resolved.kind_of(step) in SESSION_KINDS
 
 
+def park(ticket: Ticket) -> None:
+    """Park the ticket: it gives up its mode, so its next claim takes the scope's mode then
+    (SP23: a ticket keeps its mode until it merges or is parked)."""
+    ticket.status = PARKED
+    ticket.mode = None
+
+
 def worker_round(resolved: Settings, ticket: Ticket, step: str) -> bool:
     """A fresh round of `step` at a cap runs on a worker: the solo session cannot change its
-    model to the role's `escalate` models (SP23 spec §6.4)."""
+    model to the role's `escalate` models (SP23 spec §6.4). The caller sets
+    `TicketState.worker_round` from it on every routed run, so the flag lives one round."""
     agent = resolved.agents.get(resolved.role_of(step) or "")
     solo_edit = mode_of(resolved, ticket) == "solo" and resolved.kind_of(step) == "edit"
     return solo_edit and agent is not None and bool(agent.escalate)
