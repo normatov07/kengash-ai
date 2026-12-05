@@ -172,6 +172,19 @@ def test_dispute_twice_upheld_opens_the_gate() -> None:
     assert dispute_gate(entries[:3]) is None
 
 
+def test_dispute_gate_ignores_findings_no_longer_in_dispute() -> None:
+    upheld = [
+        finding("F1"),
+        reply("F1", "disputed", "a"),
+        verdict("F1", "not_addressed", "b"),
+        reply("F1", "disputed", "c"),
+        verdict("F1", "not_addressed", "d"),
+    ]
+    assert dispute_gate(upheld) is not None
+    assert dispute_gate([*upheld, ruling("F1", "withdrawn")]) is None
+    assert dispute_gate([*upheld, verdict("F1", "addressed")]) is None
+
+
 def test_user_ruling_withdraws_or_resets() -> None:
     gate = [finding("F1"), reply("F1", "disputed", "x"), verdict("F1", "not_addressed", "y")]
     assert states([*gate, ruling("F1", "withdrawn")])["F1"].state == "withdrawn"

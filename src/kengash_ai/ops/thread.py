@@ -198,7 +198,7 @@ def _last(entries: list[ThreadEntry], kind: str, finding_id: str) -> str:
 def dispute_gate(entries: list[ThreadEntry]) -> str | None:
     """The gate reason for the first finding the reviewer upheld twice over the implementer."""
     for item in states(entries).values():
-        if item.upheld >= 2:
+        if item.state in UNRESOLVED and item.upheld >= 2:
             return (
                 f"{item.id} disputed twice: implementer: {_last(entries, 'reply', item.id)}; "
                 f"reviewer: {_last(entries, 'verdict', item.id)}"
