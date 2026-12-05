@@ -135,3 +135,36 @@ def test_relay_covers_per_project_leases(two: StorePaths, monkeypatch: pytest.Mo
     relay.note_claim(two, "p2")
     relay.forget_unleased(two)
     assert runtime.load_relay(two).scopes == ["p1"]
+
+
+def test_relay_all_intent_stays_out_of_a_project_another_loop_holds(
+    two: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime.save_lease(
+        two, LoopLease(pid=OTHER.pid, agent="codex", command=OTHER.command, projects=["p1"])
+    )
+    relay.note_claim(two, None)
+    seen: list[tuple[str, str | None]] = []
+
+    def compute(paths: StorePaths, project: str | None) -> Queue:
+        seen.append(("compute", project))
+        return Queue()
+
+    monkeypatch.setattr(queue, "compute", compute)
+    monkeypatch.setattr(relay, "_recover", lambda paths, project: seen.append(("recover", project)))
+    relay.advance(two)
+    assert ("compute", None) not in seen and ("recover", None) not in seen
+    assert ("compute", "p2") in seen and ("recover", "p2") in seen
+    # p1 is reached only through the holder's own lease, never through the `all` intent
+    assert relay._work(two, ["all"]) == [("all", "p2"), ("p1", "p1")]
+
+
+def test_relay_covers_a_project_freed_by_the_other_loop_after_refresh(two: StorePaths) -> None:
+    _hold(two, OTHER, "p1")
+    leases.claim(two, None, ME)
+    relay.note_claim(two, None)
+    assert ("p1", "p1") in relay._work(two, ["all"])  # A's own lease
+    runtime.drop_lease(two, OTHER.pid)
+    assert ("all", "p1") in relay._work(two, ["all"])  # free: the intent covers it
+    leases.refresh(two, ME)
+    assert ("p1", "p1") in relay._work(two, ["all"])  # now held by B's lease

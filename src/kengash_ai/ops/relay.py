@@ -47,22 +47,22 @@ def advance(paths: StorePaths) -> list[str]:
     if intent.scopes and utc_now() - intent.touched > MAX_IDLE:
         _keep(paths, [])
         intent.scopes = []
-    # a loop claimed before the relay existed, or whose conductor has gone quiet, still counts
-    leased = _leased(paths)
     started: list[str] = []
-    for scope in dict.fromkeys([*intent.scopes, *leased]):
+    finished: dict[str, bool] = {}  # scope -> every project of it had nothing left
+    for scope, project in _work(paths, intent.scopes):
         with contextlib.suppress(KengashError):  # a removed project is handled just below
-            _recover(paths, None if scope == ALL else scope)
-        project = None if scope == ALL else scope
+            _recover(paths, project)
         try:
             found = queue.compute(paths, project)
         except (
             UserError
         ):  # a bad SETTINGS.md is fixed and the loop goes on; a removed project is not
-            if project is not None and project not in load_registry(paths).projects:
+            if scope != ALL and project not in load_registry(paths).projects:
                 _drop(paths, scope)
+            finished[scope] = False
             continue
         ids = [ticket.id for ticket in found.runnable if _relays(paths, ticket.project)]
+        idle = False
         if ids:
             result = controls.run_tickets(ids, project=None, by="relay")
             started += [one.id for one in result.started]
@@ -74,10 +74,35 @@ def advance(paths: StorePaths) -> list[str]:
             or found.paused
             or found.blocked
         ):
+            idle = True
+        finished[scope] = finished.get(scope, True) and idle
+    for scope, done in finished.items():
+        if done:
             _drop(paths, scope)
     if started:
         _touch(paths)
     return started
+
+
+def _work(paths: StorePaths, scopes: list[str]) -> list[tuple[str, str | None]]:
+    """(scope, project) pairs to act on. An `all` intent covers only the projects no live
+    lease holds (a project another loop holds is never touched); each live lease covers the
+    projects it holds, so one that gains a project through `refresh` is covered at once.
+    A lease from before SP23 over every project covers them all."""
+    registered = sorted(load_registry(paths).projects)
+    leased = [(lease, leases.covers(lease)) for lease in leases.live(paths)]
+    held = {slug for _, covered in leased if covered is not None for slug in covered}
+    work: list[tuple[str, str | None]] = []
+    for scope in scopes:
+        if scope == ALL:
+            work += [(ALL, slug) for slug in registered if slug not in held]
+        else:
+            work.append((scope, scope))
+    for _, covered in leased:
+        work += (
+            [(ALL, slug) for slug in registered] if covered is None else [(c, c) for c in covered]
+        )
+    return list(dict.fromkeys(work))
 
 
 def _recover(paths: StorePaths, project: str | None) -> None:
