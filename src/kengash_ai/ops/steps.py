@@ -902,7 +902,7 @@ def _verify(job: Job, ready: Ready, ran: Ran) -> None:
         working = Running(
             role=pick.role, provider=pick.provider, model=pick.model, log=ran.request.log
         )
-        _set_running(job, step, working)
+        set_running(job, step, working)
 
 
 def _check_and_fix(job: Job, ready: Ready, ran: Ran) -> None:
@@ -911,7 +911,7 @@ def _check_and_fix(job: Job, ready: Ready, ran: Ran) -> None:
     shell = adapters.get("shell", runtime=job.paths.runtime)
     for turn in range(turns + 1):
         log = next_log(job)
-        _set_running(job, step, Running(role="test-runner", provider="shell", log=log))
+        set_running(job, step, Running(role="test-runner", provider="shell", log=log))
         before = set(gitops.untracked_files(job.worktree))
         with checks.turn(job.paths, resolved):
             result = shell.run(checks.request(resolved, job.worktree, log))
@@ -929,8 +929,9 @@ def _check_and_fix(job: Job, ready: Ready, ran: Ran) -> None:
             return
 
 
-def _set_running(job: Job, step: str, running: Running) -> None:
-    """Name the call in flight, so `kengash ps`, `logs -f` and the Live tab follow it."""
+def set_running(job: Job, step: str, running: Running | None) -> None:
+    """Name the call in flight (None: it ended), so `kengash ps`, `logs -f` and the Live tab
+    follow it."""
 
     def put(doc: Doc[Ticket], state: TicketState) -> None:
         state.running = running
@@ -976,7 +977,7 @@ def _fix_turn(job: Job, ready: Ready, ran: Ran, prompt: str) -> bool:
     the fix turns, carrying the CLI's usage totals so the next resume counts from them."""
     pick = ran.pick
     working = Running(role=pick.role, provider=pick.provider, model=pick.model, log=ran.request.log)
-    _set_running(job, ready.step, working)
+    set_running(job, ready.step, working)
     provider = adapters.get(pick.provider, runtime=job.paths.runtime)
     request = _resume(job, ran.request, ran.result, prompt)
     request = request.model_copy(update={"soft_s": _wrap_s(ready)})
@@ -1333,7 +1334,8 @@ def _disputed(
     data = {"type": "ticket.disputed", "project": job.slug, "ticket": job.ticket_id}
     events.append(Event.model_validate({**data, "finding": found, "reason": reason}))
     kind = PARKED_EVENT if job.parked else None
-    events.append(_set_status(job.paths, job.slug, doc, status, reason, kind=kind))
+    gate = _set_status(job.paths, job.slug, doc, status, reason, kind=kind, approval="dispute")
+    events.append(gate)
     return JobEnd(status, reason)
 
 
@@ -1366,6 +1368,7 @@ def _set_status(
     reason: str,
     *,
     kind: str | None = None,
+    approval: str | None = None,
 ) -> Event:
     ticket = doc.meta
     before = ticket.status
@@ -1376,7 +1379,7 @@ def _set_status(
         ticket.step = None
     ticket.updated = utc_now()
     documents.save_ticket(paths.project(slug), doc)
-    return lifecycle.status_event(slug, ticket, before, reason, kind=kind)
+    return lifecycle.status_event(slug, ticket, before, reason, kind=kind, approval=approval)
 
 
 def _status(doc: Doc[Ticket], status: str) -> None:

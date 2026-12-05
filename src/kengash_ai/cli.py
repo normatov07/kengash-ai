@@ -1244,7 +1244,8 @@ def show_running(
     elif one_line:
         typer.echo(progress.short(found))
     else:
-        lines = [progress.line(item) for item in found] or ["nothing running"]
+        held = progress.sessions(scope)
+        lines = [progress.line(item) for item in found] + held or ["nothing running"]
         typer.echo(label)
         for line in _capped(lines, "kengash ps --json", MAX_LINES - 1):
             typer.echo(line)

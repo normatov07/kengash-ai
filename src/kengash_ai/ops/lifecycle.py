@@ -88,8 +88,10 @@ def status_event(
     *,
     by: str = "kengash",
     kind: str | None = None,
+    approval: str | None = None,
 ) -> Event:
-    """The journal event for the status `ticket` just reached; `kengash wait` reads it."""
+    """The journal event for the status `ticket` just reached; `kengash wait` reads it.
+    `approval` names what a gate waits for (`dispute`), so a notice can say how to rule."""
     kind = kind or EVENT_TYPES.get(ticket.sub_status, "ticket.moved")
     data: dict[str, object] = {
         "type": kind,
@@ -101,6 +103,8 @@ def status_event(
         "reason": reason,
         "by": by,
     }
+    if approval is not None:
+        data["approval"] = approval
     if kind == "ticket.moved":
         data |= {"from": before, "to": ticket.status, "why": reason}
     return Event.model_validate(data)

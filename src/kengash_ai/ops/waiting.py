@@ -31,9 +31,14 @@ WAIT_TYPES = (
     "ticket.awaiting_merge",
     "ticket.merged",
     "ticket.parked",  # parked at its loop cap after a fresh retry (SP22)
+    "ticket.session",  # a step handed back to, or waiting for, a session (SP23)
+    "ticket.disputed",  # a finding upheld after its second dispute: the user rules (SP23)
     "plan.reviewed",
 )
-NOT_RUNNING = (*GATES, "paused")
+SESSION = lifecycle.SESSION.partition("/")[2]
+# a ticket at SESSION waits for a session to take it: no worker runs it, so `wait` never blocks
+NOT_RUNNING = (*GATES, "paused", SESSION)
+TAKE = "take it: kengash take {id}"
 READY = "in_queue/ready"
 
 
@@ -175,7 +180,8 @@ def _wanted(event: Event, slugs: list[str]) -> bool:
     if event.project not in slugs:
         return False
     if event.type in WAIT_TYPES:
-        return True
+        # the gate a dispute raised is reported by its `ticket.disputed`, once
+        return event.type == "ticket.disputed" or _extra(event, "approval") != "dispute"
     if event.type in ("ticket.created", "ticket.recirculated"):  # added, or re-queued by a
         return bool(_extra(event, "status") == READY)  # merge conflict
     to = str(_extra(event, "to"))
@@ -199,6 +205,12 @@ def _wait_event(paths: StorePaths, event: Event) -> WaitEvent:
         ticket = _ticket(paths, str(event.project), str(event.ticket))
         loop, loop_max = (ticket.loop, ticket.loop_max) if ticket else (0, 0)
     detail = _extra(event, "reason") or _extra(event, "why") or ""
+    if event.type == "ticket.session":
+        status, detail = SESSION, f"{detail}; {TAKE.format(id=event.ticket)}"
+    elif event.type == "ticket.disputed":
+        ticket = _ticket(paths, str(event.project), str(event.ticket))
+        parked = ticket is not None and ticket.sub_status == "parked"
+        status = "parked" if parked else "needs_approval"
     if status == READY:  # added ready, or unblocked by a merge: the conductor starts it
         ticket = _ticket(paths, str(event.project), str(event.ticket))
         status, detail = "queued", _extra(event, "title") or (ticket.title if ticket else "")
@@ -213,7 +225,9 @@ def _wait_event(paths: StorePaths, event: Event) -> WaitEvent:
 
 
 def _open_gates(paths: StorePaths, slugs: list[str]) -> list[WaitEvent]:
-    """Tickets at a gate, and reviewed plans waiting for the user's approval."""
+    """Tickets at a gate, tickets waiting for a session that no live session holds, and
+    reviewed plans waiting for the user's approval. A ticket a live session holds is that
+    session's own: its hand-backs reach it through `ticket.session` events."""
     gates = [
         WaitEvent(
             doc.meta.id, slug, doc.meta.status, doc.meta.loop, doc.meta.loop_max, doc.meta.title
@@ -223,6 +237,13 @@ def _open_gates(paths: StorePaths, slugs: list[str]) -> list[WaitEvent]:
         if doc.meta.folder is Folder.in_process and doc.meta.sub_status in GATES
     ]
     for slug in slugs:
+        for doc in records.project_tickets(paths, slug).values():
+            ticket = doc.meta
+            if ticket.status != lifecycle.SESSION or _held_live(paths, ticket.id):
+                continue
+            detail = f"{ticket.title}; {TAKE.format(id=ticket.id)}"
+            gates.append(WaitEvent(ticket.id, slug, SESSION, ticket.loop, ticket.loop_max, detail))
+    for slug in slugs:
         for plan in (doc.meta for doc in records.project_plans(paths, slug).values()):
             review = plan.review
             if plan.status is PlanStatus.in_review and review.verdict is not None:
@@ -231,6 +252,11 @@ def _open_gates(paths: StorePaths, slugs: list[str]) -> list[WaitEvent]:
                     WaitEvent(plan.id, slug, "in_review", review.round, review.max, detail, "plan")
                 )
     return gates
+
+
+def _held_live(paths: StorePaths, ticket_id: str) -> bool:
+    hold = runtime.load_hold(paths, ticket_id)
+    return hold is not None and lifecycle.pid_alive(hold.pid)
 
 
 def _running(paths: StorePaths, slugs: list[str]) -> bool:

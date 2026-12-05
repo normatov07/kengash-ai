@@ -19,6 +19,7 @@ from kengash_ai.model import (
     Event,
     Folder,
     NeedsSetup,
+    Running,
     SessionHold,
     Settings,
     SlotEntry,
@@ -516,8 +517,12 @@ def _check(job: steps.Job, ready: steps.Ready, ran: steps.Ran) -> Done | None:
     shell = adapters.get("shell", runtime=job.paths.runtime)
     log = steps.next_log(job)
     before = set(gitops.untracked_files(job.worktree))
-    with checks.turn(job.paths, resolved):
-        result = shell.run(checks.request(resolved, job.worktree, log))
+    steps.set_running(job, step, Running(role="test-runner", provider="shell", log=log))
+    try:  # `ps` and the Live tab follow the checks, as a worker's (SP23)
+        with checks.turn(job.paths, resolved):
+            result = shell.run(checks.request(resolved, job.worktree, log))
+    finally:
+        steps.set_running(job, step, None)
     gitops.drop_untracked(job.worktree, keep=before)  # what the checks wrote is no work
     verdict, summary = checks.outcome(result)
     if not steps.record_check(job, step, turn, result, (verdict, summary), log):

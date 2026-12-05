@@ -74,3 +74,4 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 - 2026-12-05: `resume` leaves a paused solo or lead ticket waiting for a session (`skipped <id>: waiting for a session: kengash take <id>`), listed by `next` as resume (SP23 review).
 - 2026-12-05: `take`, `done`, `release`, `thread`, `comment`, `skills show --role`; `stats` shows session tokens as `-` (SP23).
 - 2026-12-05: `take` with no ID prints its scope first and sets `scope` on `--json`; `take ID --claim KEY` takes a held ticket again (SP23 review).
+- 2026-12-06: `wait` prints `<id> session loop n/max: <reason>; take it: kengash take <id>` and one `needs_approval` line per dispute; `ps` adds `<id> <project> <step> session <agent> pid <pid> since <hh:mm>` per live hold; `status` lists `- <id> session: <title> (<project>)` (SP23).

@@ -15,6 +15,8 @@ from kengash_ai.ops import terminals
 from kengash_ai.store.paths import StorePaths
 
 BODY_MAX = 200
+# what rules on a dispute: `kengash approve` alone is refused there (SP23 spec §6.7)
+DISPUTE_ACTION = 'kengash thread {id}, then kengash approve {id} --note "<ruling>" or --drop F<n>'
 # event → what happened, and the command that acts on it ({id}: the ticket)
 GATES = {
     "ticket.needs_approval": ("needs approval", "kengash approve {id}"),
@@ -80,6 +82,8 @@ def _body(event: Event) -> str | None:
     what, action = GATES[event.type]
     reason = str(extra.get("reason") or "").strip().splitlines()
     said = f": {reason[0]}" if reason else ""
+    if extra.get("approval") == "dispute":
+        action = DISPUTE_ACTION
     body = f"{event.ticket} {what}{said} · {action.format(id=event.ticket)}"
     return body if len(body) <= BODY_MAX else body[: BODY_MAX - 1] + "…"
 
