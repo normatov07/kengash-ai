@@ -9,7 +9,7 @@ metadata: {source: kengash-ai}
 Read with your file tools; use the shell only for the `kengash` commands below, one per call. Never edit the repo's files or the `.kengash` store yourself.
 
 0. Run `kengash --version`. If it does not print `kengash-ai <version>`, say "Install Kengash AI first: uv tool install kengash-ai" and stop.
-1. A plan id: `kengash plan show <id>` must say `status: approved`. A short prompt: start a quick plan (`-p <project>` when the user named one) and use its id. On exit 4 `not a kengash project`, ask whether to register the folder; on yes, run `kengash init <folder>` and retry:
+1. A plan id: `kengash plan show <id>` must say `status: approved`. A short prompt: start a quick plan (`-p <project>` when the user named one) and use its id. On exit 4 `not a kengash project`, ask whether to register the folder; on yes, ask "How should agents work on this project: Solo (one session, cheapest), Lead (helpers in parallel) or Team (background workers)?", recommend Solo, and on its answer run `kengash init <folder> --mode <solo|lead|team>`, and retry:
 
    ```
    kengash plan new --mode quick --title "<short title>" <<'EOF'

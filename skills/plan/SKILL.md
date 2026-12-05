@@ -8,7 +8,7 @@ metadata: {source: kengash-ai}
 
 You write the plan; another agent reviews it. Read with your file tools; use the shell only for the `kengash` commands below, one per call. Never edit the repo's files or the `.kengash` store yourself.
 
-`<scope>` below is `-p <project>` when the request names its project or folder (a path kept as typed), else empty. On exit 4 `not a kengash project`, ask whether to register that folder; only on yes, run `kengash init <folder>`, then retry.
+`<scope>` below is `-p <project>` when the request names its project or folder (a path kept as typed), else empty. On exit 4 `not a kengash project`, ask whether to register that folder; only on yes, ask "How should agents work on this project: Solo (one session, cheapest), Lead (helpers in parallel) or Team (background workers)?", recommend Solo, and on its answer run `kengash init <folder> --mode <solo|lead|team>`, then retry.
 
 0. Run `kengash --version`. If it does not print `kengash-ai <version>`, say "Install Kengash AI first: uv tool install kengash-ai" and stop.
 1. Run `kengash context <scope>` and keep what it says.

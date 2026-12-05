@@ -30,6 +30,16 @@ Run one step as one call to a provider CLI (SP3 spec §8): build the command lin
 - Never used: claude `--bare` and `--no-session-persistence`, codex `--ephemeral`; token files are never read.
 - agy editing steps may read any file the user can (`--settings` allow `read_file(*)`, SP12 spec §5.3): agy 1.5.2 already read outside the worktree without it, and the rule only stops a denied read from ending the turn. Workers never get API keys, but whatever a model reads reaches its provider; keep secrets out of reach of the user account that runs kengash, as with any coding agent.
 
+## In-session subagents (SP23 spec §6.5)
+
+Checked 2026-12-06 for lead mode; `kengash skills show loop` tells a lead session to start helpers only where this table says yes, and otherwise to `kengash run` the ticket.
+
+| Provider | Background subagent per ticket | Evidence |
+|---|---|---|
+| Claude Code | yes (Agent tool with a model per helper) | its own tool list |
+| Codex | not verified: treated as no | `codex` is not installed on the build machine, so no `--help` or docs could be read |
+| agy (Antigravity) 1.5.24 | not verified: treated as no | `agy agents` lists only the agents `--agent` can select for a whole session (here `flutter_a11y_agent`); `agy --help` shows no way to start a background helper from inside a session |
+
 ## Changes
 
 - 2026-11-09: Claude and Antigravity may run `StepRequest.commands` (SP19 spec §3.3).
@@ -66,3 +76,4 @@ Run one step as one call to a provider CLI (SP3 spec §8): build the command lin
 - 2026-12-04: `base.MODEL_ERROR`; `classify` and claude's error kinds return `model` for a model the CLI does not know (SP22).
 - 2026-12-04: claude editing steps run `--permission-mode auto` with an inline `autoMode.environment` naming the worktree when `permission` is `auto` (SP22).
 - 2026-12-04: claude's `AUTO_ENVIRONMENT` lists switching branches, reset, rebase, stash, branch deletion and push as not routine (SP22 review).
+- 2026-12-06: provider table for in-session subagents: Claude yes, Codex and agy not verified (SP23 Task 13).

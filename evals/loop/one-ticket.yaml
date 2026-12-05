@@ -8,6 +8,7 @@ notes: >-
 files:
   calc.py: "\"\"\"Small arithmetic helpers.\"\"\"\n\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"
 settings: |
+  mode: team
   merge.mode: ask
   step_timeout_min: 10
   plan.reviewer: {cli}

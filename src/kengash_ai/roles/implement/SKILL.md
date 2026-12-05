@@ -27,13 +27,13 @@ You implement one ticket in this worktree. The Handoff holds the plan when there
 7. Solve the general case the Scope describes. When a test looks wrong, say why in the handoff and leave the code honest.
 8. When your tools allow it, run the Checks block's lint command and only the test files you added or changed, one at a time, each in the foreground until it ends. kengash runs the whole suite after your reply and sends back what fails. A test that fails twice the same way needs a different approach; if you have none, say so under `Left`.
 9. When the prompt says a step sent this back, fix the cause that Check output or each Finding names, the first error first, then run only that test. The second time the same cause comes back, first write a test that reproduces it, then change one thing at a time.
-10. When Findings are given, fix every one, or say in the handoff why one is wrong.
+10. Every open finding in the thread gets one `replies` entry: `finding` its id (`F<n>`), `status` `fixed` with `note` saying what changed, or `disputed` with `note` saying why it is wrong. A reply is how a finding is closed: an unanswered one is refused. Add a `comment` only for something the next agent must know.
 11. Stay on the ticket's branch with your work uncommitted: kengash commits after the step, and it alone pushes, merges and changes branches.
 12. When part of the Scope needs what only the user can give (a login, a file, an install, a choice the Scope leaves open), do the rest and write one handoff line `BLOCKED: <what you need and why>`. kengash stops the ticket and asks the user. A failing check or a command your tools refused is not a block: write `checks not run`.
 
 ## Reply
 
-13. Reply with JSON: `summary` in one line (the commit subject); `decisions`: a lasting choice you made that later tickets must follow (an interface, data format, library, design value or convention) as `decision` (under 20 words), `why`, `rejected`, usually none; `handoff` for the reviewer, at most 40 lines:
+13. Reply with JSON: `summary` in one line (the commit subject); `replies` (rule 10); `decisions`: a lasting choice you made that later tickets must follow (an interface, data format, library, design value or convention) as `decision` (under 20 words), `why`, `rejected`, usually none; `handoff` for the reviewer, at most 40 lines:
 
 ```
 Plan: <path>: <change>, when you planned (rule 1)
