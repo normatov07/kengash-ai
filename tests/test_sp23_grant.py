@@ -224,3 +224,62 @@ def test_doctor_survives_a_project_with_invalid_settings(
     broken.write_text("mode: bogus\n", encoding="utf-8")
     messages = [p.message for p in projects.doctor().problems]
     assert MISSING in messages
+
+
+def test_project_local_settings_grant_counts(
+    store_paths: StorePaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "bare-home"
+    home.mkdir()
+    project = tmp_path / "proj"
+    project.mkdir()
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    assert skills.grant_missing("claude", project=project) == MISSING
+    skills.install_grant(project / ".claude" / "settings.local.json", store_paths.worktrees)
+    assert skills.grant_missing("claude", project=project) is None
+    assert skills.grant_missing("claude") == MISSING  # user settings still lack it
+
+
+def test_eval_sandbox_grant_is_local_and_ignored(
+    store_paths: StorePaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    from kengash_ai.ops import evals
+
+    repo = tmp_path / "scratch"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    home = tmp_path / "bare-home"
+    home.mkdir()
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    evals.grant_sandbox(repo, store_paths)
+    evals.grant_sandbox(repo, store_paths)  # twice: one exclude line
+    assert skills.grant_missing("claude", project=repo) is None
+    ignored = subprocess.run(
+        ["git", "status", "--porcelain", "--ignored"], cwd=repo, capture_output=True, text=True
+    ).stdout
+    assert "!! .claude/" in ignored and "?? " not in ignored
+    exclude = (repo / ".git" / "info" / "exclude").read_text().splitlines()
+    assert exclude.count(".claude/settings.local.json") == 1
+
+
+def test_eval_conductor_may_edit_sandbox_worktrees(tmp_path: Path) -> None:
+    from kengash_ai.ops import evals
+
+    plain = evals.conductor_argv("claude", "/kengash:loop", model=None, session=None)
+    assert not any(a.startswith("Edit(") for a in plain)
+    argv = evals.conductor_argv(
+        "claude",
+        "/kengash:loop",
+        model=None,
+        session=None,
+        worktrees=tmp_path / "wt",
+        reply_dir=tmp_path,
+        repo=tmp_path / "repo",
+    )
+    assert f"Edit(/{tmp_path / 'wt'}/**)" in argv
+    assert f"Edit(/{tmp_path}/**)" in argv
+    assert argv[argv.index("--disallowedTools") + 1 :] == [f"Edit(/{tmp_path / 'repo'}/**)"]

@@ -467,25 +467,33 @@ def _normal(path: str) -> Path:
         return expanded
 
 
-def grant_missing(agent: str, *, home: Path | None = None) -> str | None:
-    """The warning when `agent` cannot edit kengash worktrees unasked: only Claude Code, whose
-    user settings must list the folder (or a folder above it); None otherwise."""
+def grant_missing(
+    agent: str, *, home: Path | None = None, project: Path | None = None
+) -> str | None:
+    """The warning when `agent` cannot edit kengash worktrees unasked: only Claude Code,
+    whose settings must list the folder (or a folder above it). Its user settings count, and
+    so do the `project` folder's `.claude/settings.json` and `settings.local.json` (ruling
+    R21); None otherwise."""
     if agent != "claude":
         return None
-    path = (home or home_folder()) / ".claude" / "settings.json"
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        listed = data["permissions"]["additionalDirectories"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return GRANT_MISSING
-    if not isinstance(listed, list):
-        return GRANT_MISSING
+    files = [(home or home_folder()) / ".claude" / "settings.json"]
+    if project is not None:
+        files += [project / ".claude" / name for name in ("settings.json", "settings.local.json")]
     wanted = _normal(str(_worktrees()))
-    for entry in listed:
-        if isinstance(entry, str) and entry:
-            folder = _normal(entry)
-            if folder == wanted or folder in wanted.parents:
-                return None
+    for path in files:
+        try:
+            listed = json.loads(path.read_text(encoding="utf-8"))["permissions"][
+                "additionalDirectories"
+            ]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if not isinstance(listed, list):
+            continue
+        for entry in listed:
+            if isinstance(entry, str) and entry:
+                folder = _normal(entry)
+                if folder == wanted or folder in wanted.parents:
+                    return None
     return GRANT_MISSING
 
 

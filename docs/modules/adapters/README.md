@@ -37,7 +37,7 @@ Checked 2026-12-06 for lead mode; `kengash skills show loop` tells a lead sessio
 | Provider | Background subagent per ticket | Evidence |
 |---|---|---|
 | Claude Code | yes (Agent tool with a model per helper) | its own tool list |
-| Codex | not verified: treated as no | `codex` is not installed on the build machine, so no `--help` or docs could be read |
+| Codex | not verified: treated as no | binary not installed on the build machine and its docs not consulted (none offline); treated as no |
 | agy (Antigravity) 1.5.24 | not verified: treated as no | `agy agents` lists only the agents `--agent` can select for a whole session (here `flutter_a11y_agent`); `agy --help` shows no way to start a background helper from inside a session |
 
 ## Changes

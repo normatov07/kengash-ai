@@ -16,7 +16,7 @@ If a `needs_approval` event has a `loop cap` detail, the user set `loop_at_cap: 
 | `awaiting_merge` | the detail says why it waits (under `merge.mode: auto`, why kengash could not merge it, such as uncommitted changes in the main working tree); ask the user; on yes, `kengash merge <id>` |
 | `needs_approval` | explain the detail (loop or token cap, approval step, or `blocked: <what>`: quote it and ask what the user supplies or decides); on yes, `kengash approve <id>` (`--loops N` for more loops; for a blocked ticket `--note "<the user's answer>"`); an answer that sets a rule for later work is also recorded with `kengash memory add`, as the `# Record` part of `kengash context` says |
 | `stalled` | show `kengash ticket show <id>` findings; offer to re-plan with `/kengash:plan` or to retry with `kengash run <id>` |
-| `parked` | kengash already gave it one retry in a fresh session; show the detail and offer `kengash approve <id> --loops 2` |
+| `parked` | kengash already gave it one retry in a fresh session; show the detail and offer `kengash approve <id> --loops 2`. A ticket parked on a dispute (its `wait` line comes from `ticket.disputed`) needs `kengash thread <id>`, then `kengash approve <id> --note "<ruling>"` or `--drop F<n>`: plain `approve` and `--loops` are refused there |
 | `failed` | show the reason; once it is fixed (for example a sign-in), `kengash run <id>` |
 | `done/…` or `merged` | tell the user |
 

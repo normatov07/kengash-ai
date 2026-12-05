@@ -162,6 +162,9 @@ def conductor_argv(
     model: str | None,
     session: str | None,
     plugin_dir: Path | None = None,
+    worktrees: Path | None = None,
+    reply_dir: Path | None = None,
+    repo: Path | None = None,
 ) -> list[str]:
     """One headless conductor turn (SP4 spec §5): a new session, or `session` resumed;
     claude loads the installed plugin with `--plugin-dir`, since `-p` skips project plugins."""
@@ -172,7 +175,17 @@ def conductor_argv(
         argv += ["--model", model] if model else []
         argv += ["--plugin-dir", str(plugin_dir)] if plugin_dir else []
         argv += ["--setting-sources", "project,local", "--strict-mcp-config"]
-        return [*argv, "--permission-mode", "dontAsk", "--allowedTools", *CLAUDE_TOOLS]
+        tools = list(CLAUDE_TOOLS)
+        deny: list[str] = []
+        if worktrees is not None:  # a solo or lead session edits the sandbox's worktrees and
+            # writes its reply.json outside them and the repo (`//` marks an absolute path)
+            # (an `Edit` rule covers every built-in file-editing tool, `Write` included)
+            tools.append(f"Edit(/{worktrees}/**)")
+            if reply_dir is not None:
+                tools.append(f"Edit(/{reply_dir}/**)")
+                deny = [f"Edit(/{repo}/**)"] if repo else []
+        argv += ["--permission-mode", "dontAsk", "--allowedTools", *tools]
+        return [*argv, "--disallowedTools", *deny] if deny else argv
     if agent == "antigravity":
         # stream-json: the transcript shows each tool call, a denied command among them
         argv = ["agy", "-p", text, "--output-format", "stream-json"]
@@ -259,6 +272,8 @@ def run_scenario(
             if found is None:
                 return failed(f"setup step {number} printed no id to save")
             values[step.save] = found.group(0)
+    if agent == "claude":  # solo and lead sessions edit the sandbox's worktrees (ruling R21)
+        grant_sandbox(repo, paths)
     if not baseline:
         # agy has no per-session plugin flag: copies keep the user's agy plugins untouched
         skills.install([agent], root=repo, source=source, agy_plugin=False)
@@ -268,6 +283,20 @@ def run_scenario(
         return _turns(name, scenario, agent, work, model, values, paths, slug, repo, env)
     finally:
         _stop_ui(paths)  # a UI the conductor started never outlives the run
+
+
+def grant_sandbox(repo: Path, paths: StorePaths) -> None:
+    """Grant the sandbox store's worktrees to Claude Code in the scratch repo's
+    `.claude/settings.local.json` (loaded by `--setting-sources project,local`) and keep that
+    file out of git, so no commit or worktree carries it. Done for every claude scenario: a
+    team one never reads it."""
+    skills.install_grant(repo / ".claude" / "settings.local.json", paths.worktrees)
+    exclude = repo / ".git" / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    seen = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    line = ".claude/settings.local.json"
+    if line not in seen.splitlines():
+        exclude.write_text(f"{seen}{line}\n", encoding="utf-8")
 
 
 def _turns(
@@ -293,7 +322,14 @@ def _turns(
     try:
         for number, turn in enumerate(scenario.turns, 1):
             argv = conductor_argv(
-                agent, fill(turn, values), model=model, session=session, plugin_dir=plugin
+                agent,
+                fill(turn, values),
+                model=model,
+                session=session,
+                plugin_dir=plugin,
+                worktrees=paths.worktrees,
+                reply_dir=work.parent,
+                repo=repo,
             )
             log = work / f"turn-{number}.out"
             result = run_process(argv, cwd=repo, env=env, timeout_s=scenario.timeout_s, log=log)

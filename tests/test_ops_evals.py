@@ -117,7 +117,12 @@ def test_a_scenario_passes_when_the_conductor_does_the_work(
     argv = call["argv"]
     assert argv[:2] == ["-p", "/plan Add add(a, b)"] and call["cwd"] == str(work / "repo")
     assert argv[argv.index("--model") + 1] == "haiku" and "dontAsk" in argv
-    assert argv[-4:] == ["Read", "Grep", "Glob", "Bash(kengash:*)"]
+    assert argv[argv.index("--allowedTools") + 1 :][:4] == [
+        "Read",
+        "Grep",
+        "Glob",
+        "Bash(kengash:*)",
+    ]
     assert call["env"]["KENGASH_AGENT"] == "claude" and "CLAUDECODE" not in call["env"]
     assert (work / "repo/.claude/skills/kengash/skills/plan/SKILL.md").is_file()
 
@@ -182,7 +187,7 @@ def test_setup_saves_ids_for_later_steps(work: Path, source: Path, fake_clis: Fa
 def test_baseline_runs_install_no_skills(work: Path, source: Path, fake_clis: FakeClis) -> None:
     fake_clis.queue("claude", stdout=claude_reply(), shell=PLAN_NEW)
     assert run(work, source, scenario(), baseline=True).passed
-    assert not (work / "repo" / ".claude").exists()
+    assert not (work / "repo" / ".claude" / "skills").exists()  # only the sandbox grant is there
 
 
 def test_agy_conductors_may_run_kengash_and_read_only(

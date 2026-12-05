@@ -59,6 +59,7 @@ from kengash_ai.store.files import atomic_write
 from kengash_ai.store.locks import locked
 from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.redact import redact
+from kengash_ai.store.registry import load_registry
 
 KEY_BYTES = 6  # a claim key is 12 hex digits
 SUBMITTED = "submitted; run: kengash wait"
@@ -132,7 +133,15 @@ def take(
     paths = StorePaths.default()
     me = conductors.conductor()
     if (missing := skills.grant_missing(me.agent)) is not None:
-        raise NeedsSetup(missing)  # before anything is claimed
+        # a grant in the ticket's own repo (project or local settings) counts too (ruling R21)
+        try:
+            found = ticket_id or _first(paths, project)
+            where = records.locate_ticket(paths, found, project)[0]
+            repo = load_registry(paths).projects[where].path
+        except (UserError, KeyError):
+            repo = None
+        if repo is None or skills.grant_missing(me.agent, project=repo) is not None:
+            raise NeedsSetup(missing)  # before anything is claimed
     if ticket_id is None:
         ticket_id = _first(paths, project)
     slug, _ = records.locate_ticket(paths, ticket_id, project)
