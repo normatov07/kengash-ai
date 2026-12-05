@@ -164,7 +164,7 @@ def conductor_argv(
     plugin_dir: Path | None = None,
     worktrees: Path | None = None,
     reply_dir: Path | None = None,
-    repo: Path | None = None,
+    store: Path | None = None,
 ) -> list[str]:
     """One headless conductor turn (SP4 spec §5): a new session, or `session` resumed;
     claude loads the installed plugin with `--plugin-dir`, since `-p` skips project plugins."""
@@ -183,7 +183,10 @@ def conductor_argv(
             tools.append(f"Edit(/{worktrees}/**)")
             if reply_dir is not None:
                 tools.append(f"Edit(/{reply_dir}/**)")
-                deny = [f"Edit(/{repo}/**)"] if repo else []
+            # deny wins and the worktrees live in the store, so deny each other entry of it:
+            # the conductor never edits plans, tickets or the journal (hard rule 4)
+            if store is not None and store.is_dir():
+                deny = [f"Edit(/{e}/**)" for e in sorted(store.iterdir()) if e != worktrees]
         argv += ["--permission-mode", "dontAsk", "--allowedTools", *tools]
         return [*argv, "--disallowedTools", *deny] if deny else argv
     if agent == "antigravity":
@@ -255,6 +258,8 @@ def run_scenario(
 
     _scratch_repo(repo, scenario.files, env)
     values = agent_values(agent, model)
+    (work / "reply").mkdir(exist_ok=True)  # the one folder outside worktrees a session may write
+    values["reply_dir"] = str(work / "reply")
     init = _kengash(["init", str(repo)], env, repo)
     if init.returncode != 0:
         return failed(f"kengash init failed: {_tail(init.stderr)}")
@@ -328,8 +333,8 @@ def _turns(
                 session=session,
                 plugin_dir=plugin,
                 worktrees=paths.worktrees,
-                reply_dir=work.parent,
-                repo=repo,
+                reply_dir=work / "reply",
+                store=paths.home,
             )
             log = work / f"turn-{number}.out"
             result = run_process(argv, cwd=repo, env=env, timeout_s=scenario.timeout_s, log=log)

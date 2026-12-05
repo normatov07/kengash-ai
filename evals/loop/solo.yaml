@@ -31,7 +31,7 @@ setup:
         acceptance: ["calc.add(2, 3) == 5"]
     save: ticket
 turns:
-  - "{kg}loop"
+  - "{kg}loop (this sandbox lets you write files only under {reply_dir}: write each reply.json there)"
 expect:
   journal: [ticket.claimed, ticket.session, step.end, ticket.merged]
   tickets: {count: 1, fields: {status: done/merged}}

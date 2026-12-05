@@ -34,7 +34,7 @@ setup:
         scope: "Create mul.py with mul(a: int, b: int) -> int returning a * b. Touch no other file."
         acceptance: ["mul.mul(2, 3) == 6"]
 turns:
-  - "{kg}loop"
+  - "{kg}loop (this sandbox lets you write files only under {reply_dir}: write each reply.json there)"
 expect:
   journal: [ticket.claimed, ticket.merged]
   tickets: {count: 2, fields: {status: done/merged}}

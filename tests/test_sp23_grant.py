@@ -266,20 +266,28 @@ def test_eval_sandbox_grant_is_local_and_ignored(
     assert exclude.count(".claude/settings.local.json") == 1
 
 
-def test_eval_conductor_may_edit_sandbox_worktrees(tmp_path: Path) -> None:
+def test_eval_conductor_edits_only_worktrees_and_reply_folder(tmp_path: Path) -> None:
     from kengash_ai.ops import evals
 
     plain = evals.conductor_argv("claude", "/kengash:loop", model=None, session=None)
     assert not any(a.startswith("Edit(") for a in plain)
+    store = tmp_path / "home" / ".kengash"
+    for name in ("journal", "projects", "worktrees"):
+        (store / name).mkdir(parents=True)
+    (store / "registry.yaml").write_text("x")
     argv = evals.conductor_argv(
         "claude",
         "/kengash:loop",
         model=None,
         session=None,
-        worktrees=tmp_path / "wt",
-        reply_dir=tmp_path,
-        repo=tmp_path / "repo",
+        worktrees=store / "worktrees",
+        reply_dir=tmp_path / "reply",
+        store=store,
     )
-    assert f"Edit(/{tmp_path / 'wt'}/**)" in argv
-    assert f"Edit(/{tmp_path}/**)" in argv
-    assert argv[argv.index("--disallowedTools") + 1 :] == [f"Edit(/{tmp_path / 'repo'}/**)"]
+    allowed = argv[argv.index("--allowedTools") + 1 : argv.index("--disallowedTools")]
+    assert [a for a in allowed if a.startswith("Edit(")] == [
+        f"Edit(/{store / 'worktrees'}/**)",
+        f"Edit(/{tmp_path / 'reply'}/**)",
+    ]
+    denied = argv[argv.index("--disallowedTools") + 1 :]
+    assert denied == [f"Edit(/{store / n}/**)" for n in ("journal", "projects", "registry.yaml")]
