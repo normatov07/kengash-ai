@@ -17,8 +17,15 @@ from typer.testing import CliRunner
 
 from kengash_ai import journal, settings
 from kengash_ai.cli import app
-from kengash_ai.model import ReviewOutput, ThreadEntry, TicketState, UserError, parse_output
-from kengash_ai.ops import controls, steps, thread
+from kengash_ai.model import (
+    ReviewOutput,
+    SessionRef,
+    ThreadEntry,
+    TicketState,
+    UserError,
+    parse_output,
+)
+from kengash_ai.ops import controls, prompts, steps, thread
 from kengash_ai.store import documents, runtime
 
 NODE = shutil.which("node")  # found before the fake-CLI fixture narrows PATH
@@ -201,8 +208,8 @@ def test_weak_finding_gets_a_repair_turn(engine: Engine, fake_clis: FakeClis) ->
     assert (entry.finding, entry.why, entry.fix) == ("F1", WHY, FIX)
 
 
-def disputed_twice(engine: Engine, fake_clis: FakeClis) -> steps.JobEnd:
-    at_implement(engine, loop_max=5)
+def disputed_twice(engine: Engine, fake_clis: FakeClis, loop_max: int = 5) -> steps.JobEnd:
+    at_implement(engine, loop_max=loop_max)
     work(fake_clis, edits={"retry.py": "retries = 3\n"})
     review(fake_clis, findings=[finding()])
     work(fake_clis, [ruled("disputed", "the helper jitters already")])
@@ -222,6 +229,19 @@ def test_second_upheld_dispute_needs_approval(engine: Engine, fake_clis: FakeCli
     assert engine.ticket().meta.step == "review_code"
     types = [e.type for e in journal.read(engine.paths)]
     assert "ticket.disputed" in types and types[-1] == "ticket.needs_approval"
+
+
+def test_a_dispute_reaches_its_gate_under_default_settings(
+    engine: Engine, fake_clis: FakeClis
+) -> None:
+    """stall_repeat 2 and loop_at_cap escalate: an upheld finding in dispute is no stall, so
+    the second uphold reaches the gate instead of an escalation (ruling R9)."""
+    end = disputed_twice(engine, fake_clis, loop_max=3)
+    assert end.status == "in_process/needs_approval"
+    assert end.reason.startswith("F1 disputed twice") and engine.state().approval == "dispute"
+    types = [e.type for e in journal.read(engine.paths)]
+    assert "ticket.escalated" not in types and "ticket.stalled" not in types
+    assert all(call["argv"][:2] == ["exec", "resume"] for call in fake_clis.calls("codex")[1:])
 
 
 def test_dispute_parks_in_auto_mode(engine: Engine, fake_clis: FakeClis) -> None:
@@ -284,6 +304,57 @@ def test_a_fix_turn_keeps_the_replies(engine: Engine, fake_clis: FakeClis) -> No
         "fixed",
         "jitter added",
     )
+
+
+def test_an_answer_turn_keeps_the_first_replys_findings(
+    engine: Engine, fake_clis: FakeClis
+) -> None:
+    at_implement(engine)
+    work(fake_clis, edits={"retry.py": "retries = 3\n"})
+    review(fake_clis, findings=[finding()])
+    work(fake_clis, [ruled("fixed", "jitter added")], edits={"retry.py": "retries = 3\nj = 1\n"})
+    capped = {**finding(), "line": 2, "issue": "no retry cap"}
+    review(fake_clis, findings=[capped])  # a new finding, no verdict on F1
+    review(fake_clis, "pass", verdicts=[ruled("addressed", "jitter is there")])  # verdicts only
+    steps.run_job(TICKET, steps=4)
+    calls = fake_clis.calls("claude")
+    assert len(calls) == 3 and prompts.WHOLE_REPLY in calls[2]["argv"][1]
+    found = entries(engine)
+    assert [(e.finding, e.status) for e in found if e.kind == "finding"] == [
+        ("F1", "open"),
+        ("F2", "open"),
+    ]
+    assert [(e.finding, e.status) for e in found if e.kind == "verdict"] == [("F1", "addressed")]
+    doc = engine.ticket()
+    assert (doc.meta.step, doc.meta.loop) == ("implement", 3)
+    assert "F2 · medium · retry.py:2 · no retry cap" in doc.sections["Findings"]
+
+
+def test_an_answer_turn_keeps_the_handoff(engine: Engine, fake_clis: FakeClis) -> None:
+    first_round(engine, fake_clis)
+    running_again(engine)
+    work(fake_clis, edits={"retry.py": "retries = 3\nj = 1\n"})  # no reply to F1
+    terse = {"summary": "", "handoff": "", "replies": [ruled("fixed", "jitter added")]}
+    fake_clis.queue("codex", stdout=fake_clis.codex_output(terse))
+    steps.run_job(TICKET, steps=1)
+    assert len(fake_clis.calls("codex")) == 3
+    assert engine.ticket().sections["Handoff"] == "Retry changed."
+    assert [(e.kind, e.status) for e in entries(engine)][-1] == ("reply", "fixed")
+
+
+def test_a_resumed_first_review_gets_no_scope(engine: Engine, fake_clis: FakeClis) -> None:
+    """A reviewer session kept from a failed call has seen no head yet: its review is a first
+    review, every new finding counts, and its prompt sets no scope."""
+    doc = engine.ticket()
+    doc.meta.step, doc.meta.status = "review_code", "in_process/under_review"
+    doc.meta.sessions["code-reviewer"] = SessionRef(provider="claude", model="opus", id="s-1")
+    documents.save_ticket(engine.paths.project(SLUG), doc)
+    (engine.worktree / "retry.py").write_text("retries = 3\n", encoding="utf-8")
+    review(fake_clis, findings=[finding()])
+    steps.run_job(TICKET, steps=1)
+    [call] = fake_clis.calls("claude")
+    assert "--resume" in call["argv"] and "Review scope:" not in call["argv"][1]
+    assert [(e.finding, e.status) for e in entries(engine)] == [("F1", "open")]
 
 
 def test_a_fail_may_uphold_an_earlier_finding_alone() -> None:

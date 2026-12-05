@@ -406,16 +406,17 @@ def _call(job: _Job, ready: _Ready, pick: agents.Pick) -> _Ran | JobEnd:
     timed_out = repaired = unblocked = reconnected = crashed = False
     steered = corrected = 0
     asked: _Ran | None = None  # a valid reply sent back once to answer the thread (SP23)
+    rewrite = False  # that turn also rewrites weak findings, so its findings replace the first's
     while True:
         with checks.turn(job.paths, ready.resolved) if pick.provider == "shell" else nullcontext():
             result = adapters.get(pick.provider, runtime=job.paths.runtime).run(request)
         usage = calls.plus(usage, result.usage)
         error = result.error
         if asked is not None:
-            return _answered(asked, request, result, usage)
+            return _answered(asked, request, result, usage, findings=not rewrite)
         if error is None:
             ran = _Ran(pick, request, result, usage, ready.doc.meta.loop, steered=corrected)
-            unanswered = _unanswered(job, ready, result)
+            unanswered, rewrite = _unanswered(job, ready, result)
             if not unanswered:
                 return ran
             asked = ran
@@ -486,14 +487,16 @@ def _call_failed(
     return _fail(job, reason, usage)
 
 
-def _unanswered(job: _Job, ready: _Ready, result: StepResult) -> str:
+def _unanswered(job: _Job, ready: _Ready, result: StepResult) -> tuple[str, bool]:
     """What a valid reply leaves unanswered (SP23 spec §6.7): open findings a review gave no
     verdict on, blocking findings with no why or no real fix, or open findings an editing
-    step did not reply to (one it is blocked on waits for the user); "" when nothing."""
+    step did not reply to (one it is blocked on waits for the user); "" when nothing. The
+    flag says the answer turn rewrites findings."""
     kind, output = ready.resolved.kind_of(ready.step), result.output
+    problems: list[str] = []
+    weak: list[str] = []
     if kind == "review" and isinstance(output, ReviewOutput):
         entries = thread.load(job.paths, job.slug, job.ticket_id)
-        problems = []
         missing = thread.missing_verdicts(entries, output)
         if missing:
             problems.append(prompts.answer_prompt(missing))
@@ -501,23 +504,28 @@ def _unanswered(job: _Job, ready: _Ready, result: StepResult) -> str:
         weak = thread.weak_findings(kept, ready.resolved.review.block_on)
         if weak:
             problems.append(prompts.weak_prompt(weak))
-        return "\n".join(problems)
-    if (
+    elif (
         kind == "edit"
         and isinstance(output, WorkOutput)
         and not prompts.blocked_line(output.handoff)
     ):
         entries = thread.load(job.paths, job.slug, job.ticket_id)
         missing = thread.missing_replies(entries, output)
-        return prompts.answer_prompt(missing) if missing else ""
-    return ""
+        if missing:
+            problems.append(prompts.answer_prompt(missing))
+    if not problems:
+        return "", False
+    return "\n".join([*problems, prompts.WHOLE_REPLY]), bool(weak)
 
 
-def _answered(asked: _Ran, request: StepRequest, result: StepResult, usage: Usage) -> _Ran:
-    """The reply to the answer turn, or, when that turn failed, the valid reply before it."""
+def _answered(
+    asked: _Ran, request: StepRequest, result: StepResult, usage: Usage, *, findings: bool
+) -> _Ran:
+    """The reply to the answer turn, keeping what the first reply said and this one left out
+    (its findings too unless this turn rewrote them), or, when the turn failed, the first."""
     session = result.session_id or asked.result.session_id
     if result.error is None:
-        output = _carried(asked.result.output, result.output)
+        output = _carried(asked.result.output, result.output, findings=findings)
         done = result.model_copy(update={"session_id": session, "output": output})
         return _Ran(asked.pick, request, done, usage, asked.loop, steered=asked.steered)
     totals = result.total_usage or asked.result.total_usage
@@ -526,21 +534,36 @@ def _answered(asked: _Ran, request: StepRequest, result: StepResult, usage: Usag
     return asked
 
 
-def _carried(before: StepOutput | None, after: StepOutput | None) -> StepOutput | None:
-    """A later reply of the same step, keeping the earlier reply's answers to findings it
-    leaves out and its comment when it has none (SP23)."""
+def _carried(
+    before: StepOutput | None, after: StepOutput | None, *, findings: bool = False
+) -> StepOutput | None:
+    """A later reply of the same step (an answer or fix turn), keeping what the earlier reply
+    said and this one leaves out (SP23): answers to findings, a handoff, summary, decisions or
+    comment it leaves empty, and with `findings` the earlier findings it does not repeat."""
     if isinstance(before, WorkOutput) and isinstance(after, WorkOutput):
         given = {r.finding for r in after.replies}
-        kept = [r for r in before.replies if r.finding not in given]
-        update: dict[str, Any] = {"replies": [*after.replies, *kept]}
+        update: dict[str, Any] = {
+            "replies": [*after.replies, *(r for r in before.replies if r.finding not in given)],
+            "handoff": after.handoff if after.handoff.strip() else before.handoff,
+            "decisions": after.decisions or before.decisions,
+        }
     elif isinstance(before, ReviewOutput) and isinstance(after, ReviewOutput):
         given = {v.finding for v in after.verdicts}
         update = {
             "verdicts": [*after.verdicts, *(v for v in before.verdicts if v.finding not in given)]
         }
+        if findings:
+            said = {workflow.fingerprint(f.file, f.issue) for f in after.findings}
+            earlier = [
+                f for f in before.findings if workflow.fingerprint(f.file, f.issue) not in said
+            ]
+            update["findings"] = [*after.findings, *earlier]
     else:
         return after
-    return after.model_copy(update={**update, "comment": after.comment or before.comment})
+    summary = after.summary if after.summary.strip() else before.summary
+    return after.model_copy(
+        update={**update, "summary": summary, "comment": after.comment or before.comment}
+    )
 
 
 def _kept(job: _Job, step: str, findings: list[Finding]) -> list[Finding]:
@@ -736,7 +759,9 @@ def _request(
     feedback = _feedback(resolved, step, ready.state.sent_back)
     talk, prior = ("", 0) if pick.provider == "shell" else _thread_block(job, ready, pick.role)
     if resume:
-        changed = _changed_since(job, ready.state.seen.get(pick.role))
+        seen = ready.state.seen.get(pick.role)
+        changed = _changed_since(job, seen)
+        rereview = review and step != "review_plan" and seen is not None  # as `fresh` is
         prompt = prompts.resumed_prompt(
             ticket,
             sections,
@@ -747,7 +772,7 @@ def _request(
             feedback=feedback,
             changed=changed,
             thread=talk,
-            review_scope=changed if review and step != "review_plan" else None,
+            review_scope=changed if rereview else None,
         )
         skill = None
     else:
@@ -1248,7 +1273,10 @@ def _record_review(
     return _Reviewed(
         verdict="fail" if open_now else "pass",
         section=redact(thread.findings_section(everything)),
-        fingerprints=tuple(workflow.fingerprint(s.entry.file, s.entry.issue) for s in open_now),
+        # a finding in dispute is a conversation, not a loop going nowhere (ruling R9)
+        fingerprints=tuple(
+            workflow.fingerprint(s.entry.file, s.entry.issue) for s in open_now if not s.disputes
+        ),
         quiet=sum(e.kind == "finding" and e.status == "deferred" for e in added),
         disputed=thread.dispute_gate(everything),
     )

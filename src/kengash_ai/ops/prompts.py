@@ -371,6 +371,10 @@ REVIEW_SCOPE = (
     "in these files, or as high:"
 )
 ANSWER_PROMPT = "Answer every open finding before you finish: {ids}."
+WHOLE_REPLY = (
+    "Send your whole reply again: everything your last reply held (every finding, verdict and "
+    "reply, the handoff and decisions) and what it was missing."
+)
 WEAK_PROMPT = "Rewrite these blocking findings: {findings}."
 
 
