@@ -53,7 +53,7 @@ def test_a_live_lease_is_enough_for_the_relay(
     lease(store_paths)
     started: list[list[str]] = []
 
-    def run(ids: list[str], *, project: None, by: str) -> Any:
+    def run(ids: list[str], *, project: None, by: str, handover: bool = True) -> Any:
         started.append(list(ids))
         return SimpleNamespace(started=[])
 

@@ -22,8 +22,8 @@ def test_next_lists_runnable_tickets(
     assert result.exit_code == 0
     assert result.stdout == (
         "scope: payments-api\n"
-        "7b55e0c1 payments-api critical plan→claude Rotate keys\n"
-        "a91b3d07 payments-api critical plan→claude Rotate keys\n"
+        "7b55e0c1 payments-api critical plan→claude team Rotate keys\n"
+        "a91b3d07 payments-api critical plan→claude team Rotate keys\n"
     )  # planning steps edit nothing, so overlapping touches start together (SP16)
     data = json.loads(runner.invoke(app, ["next", "--json"]).stdout)
     assert data["held_back"] == {}
@@ -71,7 +71,7 @@ def test_next_and_lists_take_a_project_folder(
     assert (
         by_folder.stdout
         == by_name.stdout
-        == "scope: payments-api\n7b55e0c1 payments-api critical plan→claude Rotate keys\n"
+        == "scope: payments-api\n7b55e0c1 payments-api critical plan→claude team Rotate keys\n"
     )
     listed = runner.invoke(app, ["ticket", "list", "-p", "."])
     assert listed.stdout.startswith("7b55e0c1 in_queue/ready critical payments-api: ")

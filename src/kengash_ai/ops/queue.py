@@ -1,16 +1,19 @@
 """What can start now: ready tickets that pass the scheduler's rules (SP3 spec §7)."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import cache
 
 from kengash_ai import scheduler, settings, workflow
-from kengash_ai.model import Doc, Folder, Gate, Settings, Ticket, split_cli
-from kengash_ai.ops import lifecycle, records, waiting
+from kengash_ai.model import Doc, Folder, Gate, Mode, ProviderStatus, Settings, Ticket, split_cli
+from kengash_ai.ops import agents, conductors, lifecycle, records, waiting
 from kengash_ai.ops.workspace import GATES
 from kengash_ai.store import runtime
 from kengash_ai.store.paths import StorePaths
 
-NO_SLOT = ("shell", "user")  # run_tests steps and the user's approval need no session
+SESSION = "session"  # the provider of a solo ticket's read or edit step: the conductor itself
+# run_tests steps, the user's approval and a solo session's step take no worker slot
+NO_SLOT = ("shell", "user", SESSION)
 STUCK_MIN = 3
 
 
@@ -20,8 +23,12 @@ class NextTicket:
     project: str
     importance: str
     step: str
-    provider: str
+    provider: str  # a worker's provider, `session`, or a lead helper's provider (SP23)
     title: str
+    mode: Mode = "team"
+    model: str | None = None  # a lead helper's model; None: its provider's default
+    resume: bool = False  # claimed already: a session takes it (again)
+    session: bool = False  # a session runs the step: the conductor (solo) or a helper (lead)
 
 
 @dataclass(frozen=True)
@@ -83,7 +90,9 @@ def compute(paths: StorePaths, project: str | None) -> Queue:
     candidates: list[scheduler.Candidate] = []
     busy: list[scheduler.Busy] = []
     limits: dict[str, scheduler.Limits] = {}
-    starts: dict[str, tuple[Ticket, str, str]] = {}
+    starts: dict[str, NextTicket] = {}
+    resumed: list[NextTicket] = []
+    helper = cache(_conductor_provider)  # asked only for a lead ticket's session step
     for slug in records.scope(paths, project):
         resolved = settings.load(paths, slug)
         limits[slug] = _limits(resolved)
@@ -102,6 +111,13 @@ def compute(paths: StorePaths, project: str | None) -> Queue:
                 if lifecycle.holds_paths(resolved, ticket):
                     busy.append(scheduler.Busy(ticket.id, slug, tuple(ticket.touches)))
                 _count(found, ticket.sub_status)
+                if ticket.step is not None and _resumable(paths, resolved, ticket):
+                    if pause.covers(slug):
+                        found.held_back[ticket.id] = "paused"
+                    else:
+                        line = _line(resolved, ticket, slug, ticket.step, helper)
+                        line.resume = True
+                        resumed.append(line)
             elif ticket.status == "in_queue/blocked":
                 found.blocked += 1
             elif ticket.status == "in_queue/ready":
@@ -109,9 +125,9 @@ def compute(paths: StorePaths, project: str | None) -> Queue:
                 if step is None:
                     found.held_back[ticket.id] = problem
                     continue
-                provider = _provider(resolved, step, ticket.importance.value)
-                starts[ticket.id] = (ticket, step, provider)
-                slot = None if provider in NO_SLOT else provider
+                line = _line(resolved, ticket, slug, step, helper)
+                starts[ticket.id] = line
+                slot = None if line.provider in NO_SLOT else line.provider
                 touches = tuple(ticket.touches)
                 hitl = ticket.gate is Gate.hitl
                 editing = workflow.edit_phase(resolved, ticket.workflow, step, hitl=hitl)
@@ -132,14 +148,60 @@ def compute(paths: StorePaths, project: str | None) -> Queue:
     claims = runtime.load_claims(paths).last
     selection = scheduler.select(candidates, busy, held, _limits(machine), limits, claims)
     found.held_back |= selection.held_back
-    for candidate in selection.chosen:
-        ticket, step, provider = starts[candidate.id]
-        found.runnable.append(
-            NextTicket(
-                ticket.id, candidate.project, ticket.importance.value, step, provider, ticket.title
-            )
-        )
+    found.runnable = [*resumed, *(starts[candidate.id] for candidate in selection.chosen)]
     return found
+
+
+def _resumable(paths: StorePaths, resolved: Settings, ticket: Ticket) -> bool:
+    """A claimed ticket a session takes (SP23 spec §6.3): one waiting at SESSION, or one at a
+    session step whose holder's process is gone."""
+    if ticket.status == lifecycle.SESSION:
+        return True
+    if ticket.sub_status in (*GATES, "paused") or ticket.step is None:
+        return False
+    if not lifecycle.session_step(resolved, ticket, ticket.step):
+        return False
+    hold = runtime.load_hold(paths, ticket.id)
+    return hold is not None and not lifecycle.pid_alive(hold.pid)
+
+
+def _line(
+    resolved: Settings,
+    ticket: Ticket,
+    slug: str,
+    step: str,
+    helper: Callable[[], str | None],
+) -> NextTicket:
+    """What `next` lists for a ticket starting `step`: the worker's provider; `session` for a
+    solo session step; for a lead one the helper's provider and model, on the conductor's own
+    provider (SP23 spec §6.1), or as a worker would pick when the caller runs no agent."""
+    importance = ticket.importance.value
+    mode = lifecycle.mode_of(resolved, ticket)
+    line = NextTicket(ticket.id, slug, importance, step, "", ticket.title, mode)
+    role = resolved.role_of(step)
+    if role is None or not lifecycle.session_step(resolved, ticket, step):
+        line.provider = _provider(resolved, step, importance)
+    elif mode == "solo":
+        line.provider, line.session = SESSION, True
+    else:
+        line.session = True
+        on = helper()
+        found = (
+            agents.pick_on(resolved, role, on, importance=importance, loop=ticket.loop)
+            if on is not None
+            else agents.pick(resolved, role, _usable, importance=importance, loop=ticket.loop)
+        )
+        line.provider, line.model = found.provider, found.model
+    return line
+
+
+def _conductor_provider() -> str | None:
+    return conductors.provider_of(conductors.conductor().agent)
+
+
+def _usable(provider: str) -> ProviderStatus:
+    """Every provider as usable: `next` detects no CLI (a worker checks at its start)."""
+    return ProviderStatus(name=provider, installed=True, signed_in=True)
 
 
 def _start(resolved: Settings, ticket: Ticket, *, paused: bool) -> tuple[str | None, str]:

@@ -98,8 +98,9 @@ def make_ticket() -> Callable[..., Doc[Ticket]]:
 
 @pytest.fixture
 def registered_repo(store_paths: StorePaths, repo: Path) -> Path:
-    """`repo`, registered in the test store as payments-api."""
-    projects.init_project(repo)
+    """`repo`, registered in the test store as payments-api, in team mode: the engine's tests
+    drive workers; SP23's mode tests set their own mode."""
+    projects.init_project(repo, mode="team")
     return repo
 
 

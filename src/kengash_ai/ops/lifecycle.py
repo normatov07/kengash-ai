@@ -6,9 +6,13 @@ import os
 from dataclasses import replace
 
 from kengash_ai import scheduler, workflow
-from kengash_ai.model import Doc, Event, Folder, Gate, Settings, Ticket, TicketState
+from kengash_ai.model import Doc, Event, Folder, Gate, Mode, Settings, Ticket, TicketState
 
 DEAD_AFTER_S = 120  # a worker heartbeats every 15 s
+# a solo or lead ticket waits here for a session to `kengash take` its read or edit step; it
+# holds its paths and is not a user gate (SP23 spec §6.3)
+SESSION = "in_process/session"
+SESSION_KINDS = ("read", "edit")  # the step kinds a solo or lead session runs itself
 
 EVENT_TYPES = {
     "needs_approval": "ticket.needs_approval",
@@ -17,6 +21,7 @@ EVENT_TYPES = {
     "awaiting_merge": "ticket.awaiting_merge",
     "paused": "ticket.paused",
     "merged": "ticket.merged",
+    "session": "ticket.session",
 }
 
 
@@ -40,6 +45,24 @@ def holds_paths(resolved: Settings, ticket: Ticket) -> bool:
         return False
     hitl = ticket.gate is Gate.hitl
     return workflow.edit_phase(resolved, ticket.workflow, ticket.step, hitl=hitl)
+
+
+def mode_of(resolved: Settings, ticket: Ticket) -> Mode:
+    """How the ticket runs: the mode it recorded at its first claim, else the scope's."""
+    return ticket.mode or resolved.mode
+
+
+def session_step(resolved: Settings, ticket: Ticket, step: str) -> bool:
+    """`step` runs in a session, not a worker: a solo or lead ticket's read or edit step."""
+    return mode_of(resolved, ticket) in ("solo", "lead") and resolved.kind_of(step) in SESSION_KINDS
+
+
+def worker_round(resolved: Settings, ticket: Ticket, step: str) -> bool:
+    """A fresh round of `step` at a cap runs on a worker: the solo session cannot change its
+    model to the role's `escalate` models (SP23 spec §6.4)."""
+    agent = resolved.agents.get(resolved.role_of(step) or "")
+    solo_edit = mode_of(resolved, ticket) == "solo" and resolved.kind_of(step) == "edit"
+    return solo_edit and agent is not None and bool(agent.escalate)
 
 
 def step_status(resolved: Settings, step: str) -> str:

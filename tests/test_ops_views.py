@@ -218,7 +218,7 @@ def test_settings_mark_only_the_projects_overrides(
 ) -> None:
     configure.save_settings({"loop_max.critical": 8}, project="payments-api", by="ui")
     found = views.settings_view(store_paths, project="payments-api")
-    assert found.set_here == ["loop_max.critical", "mode"]
+    assert found.set_here == ["loop_max.critical"]
     assert found.values["loop_max"]["critical"] == 8 and found.problem == ""
     assert found.repo_path == str(registered_repo / ".kengash" / "SETTINGS.md")
     assert "loop_max.critical: 8" in found.file
@@ -305,7 +305,7 @@ def test_workflows_show_the_steps_that_would_run(
     assert found.effective["simple"] == ["implement"]
     assert found.loop_max == {"simple": 3, "standard": 4, "critical": 6}
     assert found.agents["planner"] == "claude/opus" and "approve" in found.library
-    assert found.set_here == ["agents.code-reviewer.on", "mode"]
+    assert found.set_here == ["agents.code-reviewer.on"]
     assert "code-reviewer" in found.off and "test-runner" in found.off and found.plan_review
     assert (found.review_diff_only, found.sessions_reuse) == (True, True)
     assert found.blocking == ["security-reviewer"]

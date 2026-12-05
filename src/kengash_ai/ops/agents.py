@@ -33,15 +33,8 @@ def pick(
     """The first usable CLI of the role's chain that is not in `skip` (a provider, or one
     provider/model); NeedsSetup if none. The chain is the CLI for the ticket's `importance`,
     the agent's CLI, then its fallbacks; from loop 2 on, `escalate` comes first (SP20)."""
-    agent = resolved.agents[role]
     first_problem: str | None = None
-    climb = (
-        [agent.escalate[min(loop - 2, len(agent.escalate) - 1)]]
-        if loop > 1 and agent.escalate
-        else []
-    )
-    normal = [agent.cli_for(importance), agent.cli, *agent.fallback]
-    chain = list(dict.fromkeys([*climb, *normal]))
+    chain, first = _chain(resolved, role, importance, loop)
     for cli in chain:
         provider, model = split_cli(cli)
         if provider in skip or cli in skip:
@@ -50,9 +43,39 @@ def pick(
             return Pick(role, provider, None, False)
         found = problem(provider, status) or _no_model(provider, model, status)
         if found is None:
-            return Pick(role, provider, model, cli not in (*climb, normal[0]))
+            return Pick(role, provider, model, cli not in first)
         first_problem = first_problem or found
     raise NeedsSetup(f"{role} cannot run: {first_problem or 'no other provider to fall back to'}")
+
+
+def pick_on(
+    resolved: Settings, role: str, provider: str, *, importance: str | None, loop: int
+) -> Pick:
+    """What runs the role on `provider`, a session's own (SP23 spec §6.1): the first CLI of
+    `pick`'s chain on that provider, else the provider's default model. Nothing is detected:
+    the session runs on that provider already."""
+    chain, first = _chain(resolved, role, importance, loop)
+    for cli in chain:
+        on, model = split_cli(cli)
+        if on == provider:
+            return Pick(role, provider, model, cli not in first)
+    return Pick(role, provider, None, False)
+
+
+def _chain(
+    resolved: Settings, role: str, importance: str | None, loop: int
+) -> tuple[list[str], tuple[str, ...]]:
+    """The role's CLIs in the order they are tried: the CLI for the ticket's `importance`, the
+    agent's CLI, then its fallbacks, with `escalate` first from loop 2 (SP20); and the CLIs
+    that are not a fallback."""
+    agent = resolved.agents[role]
+    climb = (
+        [agent.escalate[min(loop - 2, len(agent.escalate) - 1)]]
+        if loop > 1 and agent.escalate
+        else []
+    )
+    normal = [agent.cli_for(importance), agent.cli, *agent.fallback]
+    return list(dict.fromkeys([*climb, *normal])), (*climb, normal[0])
 
 
 def detector(paths: StorePaths) -> Callable[[str], ProviderStatus]:

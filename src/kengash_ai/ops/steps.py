@@ -75,6 +75,7 @@ QUOTA_WAIT_S = 900
 PROMPT_MARGIN = 2048  # room the CLI's own additions to the prompt may take
 CRASH_WAIT_S = 20  # a passing CLI fault gets this long before its one retry (SP17)
 FALLBACK_ON = ("rate_limit", "network", "crash", "stuck", "timeout", "model")
+SESSION_WAIT = "waiting for a session: kengash take {id}"
 sleep = time.sleep
 
 
@@ -216,7 +217,8 @@ def _begin(job: _Job, *, budget_left: bool) -> _Ready | JobEnd | _WaitPaths:
     with locked(_lock(paths, job.slug)):
         doc = _load(paths, job.slug, job.ticket_id)
         ticket = doc.meta
-        if ticket.folder is not Folder.in_process or ticket.sub_status in (*GATES, "paused"):
+        idle = ticket.sub_status in (*GATES, "paused") or ticket.status == lifecycle.SESSION
+        if ticket.folder is not Folder.in_process or idle:  # SESSION: a session's to take
             return JobEnd(ticket.status, "not running")
         resolved = settings.load(paths, job.slug)
         if runtime.park_requested(paths, job.ticket_id):
@@ -253,6 +255,11 @@ def _begin(job: _Job, *, budget_left: bool) -> _Ready | JobEnd | _WaitPaths:
                     )
                 return _WaitPaths(holder)
             state.waiting_on = ""
+        if lifecycle.session_step(resolved, ticket, decision.step):
+            if not state.worker_round:  # a session takes the step (SP23 spec §6.3)
+                runtime.save_ticket_state(paths, job.ticket_id, state)
+                return _halt(job, doc, lifecycle.SESSION, SESSION_WAIT.format(id=job.ticket_id))
+            state.worker_round = False  # this round is the worker's; the next is the session's
         ticket.status = lifecycle.step_status(resolved, decision.step)
         ticket.updated = utc_now()
         documents.save_ticket(paths.project(job.slug), doc)
@@ -1206,6 +1213,8 @@ def _finish(job: _Job, ready: _Ready, ran: _Ran) -> JobEnd | None:
                 events.append(_escalated(job, ticket, step, decision.step))
                 if resolved.kind_of(decision.step) == "edit":  # its prompt says so (SP23)
                     state.prior_attempts = ticket.loop - 1
+                # a solo session cannot switch to the escalate model: a worker runs it (SP23)
+                state.worker_round = lifecycle.worker_round(resolved, ticket, decision.step)
             ticket.status = lifecycle.step_status(resolved, decision.step)
             hitl = ticket.gate is Gate.hitl
             if not workflow.edit_phase(

@@ -41,7 +41,13 @@ from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.registry import load_registry
 
 WAITING_PATHS = steps.WAITING_PATHS
-RESUMABLE = ("in_queue/ready", "in_process/failed", "in_process/stalled", "in_process/paused")
+RESUMABLE = (
+    "in_queue/ready",
+    "in_process/failed",
+    "in_process/stalled",
+    "in_process/paused",
+    lifecycle.SESSION,  # `kengash run` hands a ticket waiting for a session to workers
+)
 NO_SLOT = ("shell", "user")
 SANDBOXED = (
     "kengash run cannot start workers inside a network-less codex sandbox; "
@@ -98,9 +104,16 @@ class _Skip:
 
 
 def run_tickets(
-    ids: Sequence[str], *, steps: int | None = None, project: str | None = None, by: str
+    ids: Sequence[str],
+    *,
+    steps: int | None = None,
+    project: str | None = None,
+    by: str,
+    handover: bool = True,
 ) -> RunResult:
-    """Claim each ticket and start its worker; a ticket that cannot start says why."""
+    """Claim each ticket and start its worker; a ticket that cannot start says why. A solo or
+    lead ticket whose next step a session runs is handed to workers for good (`team`), the
+    user's `kengash run`; without `handover` (the relay) it is left for a session (SP23)."""
     if os.environ.get("CODEX_SANDBOX_NETWORK_DISABLED") == "1":
         raise NeedsSetup(SANDBOXED)
     paths = StorePaths.default()
@@ -113,7 +126,9 @@ def run_tickets(
         except UserError as exc:
             result.skipped[ticket_id] = str(exc)
             continue
-        outcome = _claim(paths, slug, ticket_id, steps=steps, by=by, detect=detect)
+        outcome = _claim(
+            paths, slug, ticket_id, steps=steps, by=by, detect=detect, handover=handover
+        )
         if isinstance(outcome, Started):
             result.started.append(outcome)
             continue
@@ -202,6 +217,7 @@ def approve_ticket(
                 ticket.sessions.pop(resolved.role_of(decision.step) or "", None)
                 if resolved.kind_of(decision.step) == "edit":
                     state.prior_attempts = ticket.loop - 1
+                state.worker_round = lifecycle.worker_round(resolved, ticket, decision.step)
             ticket.status = lifecycle.step_status(resolved, decision.step)
             if _clash(paths, slug, resolved, ticket, decision.step) is not None:
                 ticket.status = WAITING_PATHS  # its job takes the paths when free (SP16)
@@ -231,7 +247,7 @@ def approve_ticket(
             by=by,
         )
         if restart:
-            _start_worker(paths, slug, ticket, steps=None)
+            start_worker(paths, slug, ticket, steps=None)
         records.record(paths, f"kengash: approve {ticket_id}", approved, *events)
     if note is not None and answer is not None:
         harvest.submit(paths, f"ticket {ticket_id} answer", slug, f"USER: {answer}", answer)
@@ -349,7 +365,8 @@ def resume(project: str | None, *, by: str) -> Resumed:
     ]
     if not paused:
         return Resumed([])
-    result = run_tickets(sorted(paused), project=project, by=by)
+    # a resume restarts workers; it hands no solo or lead ticket to them (SP23)
+    result = run_tickets(sorted(paused), project=project, by=by, handover=False)
     return Resumed([started.id for started in result.started], result.skipped)
 
 
@@ -379,8 +396,10 @@ def _claim(
     steps: int | None,
     by: str,
     detect: Callable[[str], ProviderStatus],
+    handover: bool = True,
 ) -> Started | _Skip:
-    """Check the ticket against SP3 spec §7 under the locks, then claim it."""
+    """Check the ticket against SP3 spec §7 under the locks, then claim it. Its first claim
+    records the scope's mode on it (SP23 spec §6.1)."""
     entry = load_registry(paths).projects[slug]
     with locked(_lock(paths, slug)):
         doc = _load(paths, slug, ticket_id)
@@ -389,6 +408,9 @@ def _claim(
             return _Skip("already running")
         if ticket.status not in RESUMABLE:
             return _Skip(f"status {ticket.status}")
+        hold = runtime.load_hold(paths, ticket_id)
+        if hold is not None and lifecycle.pid_alive(hold.pid):
+            return _Skip(f"held by {hold.agent} pid {hold.pid}")
         if runtime.pause_state(paths).covers(slug):
             return _Skip("paused")
         resolved = settings.load(paths, slug)
@@ -409,6 +431,9 @@ def _claim(
         else:
             halt = decision.decision
             return _Skip(halt.reason if isinstance(halt, workflow.Halt) else "every step passed")
+        handed = lifecycle.session_step(resolved, ticket, step)
+        if handed and not handover:
+            return _Skip(f"needs a session: kengash take {ticket_id}")
         clash = _clash(paths, slug, resolved, ticket, step)
         if clash is not None and ticket.folder is not Folder.in_process:
             return _Skip(f"touches overlap {clash}")  # stays ready; `next` lists it again
@@ -435,6 +460,9 @@ def _claim(
             slots.release(paths, ticket_id)
             return _Skip(str(exc))
         before = ticket.status
+        ticket.mode = "team" if handed else lifecycle.mode_of(resolved, ticket)
+        if hold is not None:  # its holder is gone: the ticket is the worker's now
+            runtime.drop_hold(paths, ticket_id)
         ticket.branch = branch
         ticket.step = step
         ticket.status = lifecycle.step_status(resolved, step)
@@ -451,7 +479,7 @@ def _claim(
         documents.save_ticket(paths.project(slug), doc)
         runtime.save_ticket_state(paths, ticket_id, state)
         if step != "approve":
-            _start_worker(paths, slug, ticket, steps=steps)
+            start_worker(paths, slug, ticket, steps=steps)
         with locked(paths.locks / "claims.lock"):
             claims = runtime.load_claims(paths)
             claims.last[slug] = utc_now()
@@ -461,7 +489,8 @@ def _claim(
     return Started(ticket_id, slug, step, provider)
 
 
-def _start_worker(paths: StorePaths, slug: str, ticket: Ticket, *, steps: int | None) -> None:
+def start_worker(paths: StorePaths, slug: str, ticket: Ticket, *, steps: int | None = None) -> None:
+    """Spawn the ticket's worker and record it (the caller holds the project lock)."""
     pid = spawn_worker(paths, slug, ticket.id, steps)
     runtime.save_worker(paths, WorkerRecord(id=ticket.id, project=slug, pid=pid, step=ticket.step))
 

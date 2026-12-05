@@ -44,7 +44,8 @@ from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.registry import load_registry
 
 Window = Literal["today", "7d", "all"]
-WAITING = ("waiting_slot", "waiting_paths", "waiting_quota", "paused")
+# no worker runs these; `session` waits for a solo or lead session to take its step (SP23)
+WAITING = ("waiting_slot", "waiting_paths", "waiting_quota", "paused", "session")
 TAIL = 30
 NEARBY_DEPTH = 2  # levels below each registered repo's parent folder
 FRESH_PING = timedelta(minutes=10)
@@ -77,6 +78,7 @@ CHIPS = {
     "waiting_paths": "waiting paths",
     "waiting_quota": "waiting quota",
     "paused": "paused",
+    "session": "waiting for a session",
 }
 
 

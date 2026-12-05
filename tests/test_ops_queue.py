@@ -17,7 +17,7 @@ def add_web_project(tmp_path: Path, run_git: Callable[..., str]) -> None:
     path.mkdir(parents=True)
     run_git(path, "init", "-q", "-b", "main")
     run_git(path, "commit", "-q", "--allow-empty", "-m", "init")
-    projects.init_project(path)
+    projects.init_project(path, mode="team")
 
 
 @pytest.mark.usefixtures("planned_simple")

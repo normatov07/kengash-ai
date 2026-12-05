@@ -64,7 +64,8 @@ def advance(paths: StorePaths) -> list[str]:
         ids = [ticket.id for ticket in found.runnable if _relays(paths, ticket.project)]
         idle = False
         if ids:
-            result = controls.run_tickets(ids, project=None, by="relay")
+            # a solo or lead ticket's read or edit step waits for a session (SP23)
+            result = controls.run_tickets(ids, project=None, by="relay", handover=False)
             started += [one.id for one in result.started]
         elif not (
             found.runnable
@@ -130,7 +131,7 @@ def _retry(paths: StorePaths, ticket_id: str) -> None:
     state.auto_retries += 1
     runtime.save_ticket_state(paths, ticket_id, state)
     with contextlib.suppress(KengashError):
-        controls.run_tickets([ticket_id], project=None, by="relay")
+        controls.run_tickets([ticket_id], project=None, by="relay", handover=False)
 
 
 def covered(paths: StorePaths) -> list[str]:

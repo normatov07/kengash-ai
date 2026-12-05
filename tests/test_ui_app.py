@@ -173,13 +173,13 @@ def test_settings_saves_and_refuses_invalid_values(
 ) -> None:
     signed_in(client)
     shown = client.get("/api/settings?project=payments-api").json()
-    assert shown["scope"] == "payments-api" and shown["set_here"] == ["mode"]
+    assert shown["scope"] == "payments-api" and shown["set_here"] == []
     saved = client.post(
         "/api/settings?project=payments-api",
         json={"changes": {"loop_max.simple": 5}},
         headers=POST,
     )
-    assert saved.status_code == 200 and saved.json()["set_here"] == ["loop_max.simple", "mode"]
+    assert saved.status_code == 200 and saved.json()["set_here"] == ["loop_max.simple"]
     before = store_paths.project("payments-api").settings.read_text()
     bad = client.post(
         "/api/settings?project=payments-api",
@@ -193,7 +193,7 @@ def test_settings_saves_and_refuses_invalid_values(
         json={"changes": {"loop_max.simple": None}},
         headers=POST,
     )
-    assert reset.json()["set_here"] == ["mode"]
+    assert reset.json()["set_here"] == []
 
 
 def test_the_agents_screen_reads_one_scope(

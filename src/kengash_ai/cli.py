@@ -815,10 +815,7 @@ def show_next(project: Every = None, all_: AllProjects = False, as_json: AsJson 
     if as_json:
         _emit_json(found)
         return
-    lines = [
-        f"{item.id} {item.project} {item.importance} {item.step}→{item.provider} {item.title}"
-        for item in found.runnable
-    ] or [_nothing_runnable(found)]
+    lines = [_next_line(item) for item in found.runnable] or [_nothing_runnable(found)]
     lines += [_stuck_line(item) for item in found.stuck]
     typer.echo(label)
     for line in _capped(lines, "kengash next --json", MAX_LINES - 1):
@@ -861,6 +858,16 @@ def show_stats(
     typer.echo(f"gates: {gates}")
     if found.quota_minutes:
         typer.echo(f"waited {found.quota_minutes} min for subscription limits")
+
+
+def _next_line(item: queue.NextTicket) -> str:
+    """`<id> <project> <importance> <step>→<provider> <mode> <title>`: `session` for a solo
+    session step, `<provider>/<model>` for a lead helper (SP23 spec §6.10)."""
+    runs = item.provider
+    if item.session and item.provider != queue.SESSION:  # a lead helper
+        runs = f"{item.provider}/{item.model or 'default'}"
+    line = f"{item.id} {item.project} {item.importance} {item.step}→{runs} {item.mode} {item.title}"
+    return f"{line} (resume)" if item.resume else line
 
 
 def _stuck_line(item: queue.Stuck) -> str:
