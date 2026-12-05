@@ -257,9 +257,7 @@ def doctor(
         notice = providers.trust_notice(paths, slug, entry.path) if entry.path.is_dir() else None
         if notice is not None:
             problems.append(Problem(notice, slug, warning=True))
-    solo_or_lead = any(
-        settings.load(paths, slug).mode in ("solo", "lead") for slug in registry.projects
-    )
+    solo_or_lead = any(_session_mode(paths, slug) for slug in registry.projects)
     if solo_or_lead and (missing := skills.grant_missing("claude")):
         problems.append(Problem(missing, warning=True))
     copies: dict[Path, list[str]] = {}
@@ -452,6 +450,15 @@ def _check_project(paths: StorePaths, slug: str, repo: Path, fix: bool) -> list[
         )
         problems.append(Problem(message, slug, warning=True))
     return problems
+
+
+def _session_mode(paths: StorePaths, slug: str) -> bool:
+    """Whether the project runs in solo or lead mode; a project whose settings are invalid
+    is reported elsewhere, so it counts as no."""
+    try:
+        return settings.load(paths, slug).mode in ("solo", "lead")
+    except UserError:
+        return False
 
 
 def _fixable(message: str, slug: str, fixed: bool) -> Problem:

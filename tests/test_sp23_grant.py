@@ -3,12 +3,16 @@ Codex session edit kengash worktrees, `take` refuses a Claude conductor without 
 warns."""
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
+from conftest import git
 from test_sp23_session import solo  # noqa: F401
+from typer.testing import CliRunner
 
 from kengash_ai import settings
+from kengash_ai.cli import app
 from kengash_ai.model import NeedsSetup
 from kengash_ai.ops import projects, session, skills
 from kengash_ai.store import StorePaths
@@ -116,3 +120,107 @@ def test_doctor_warns_when_solo_and_no_grant(
     assert MISSING in warnings
     skills.install_grant(home / ".claude" / "settings.json", store_paths.worktrees)
     assert MISSING not in [p.message for p in projects.doctor().problems]
+
+
+def test_codex_grant_writes_valid_toml_for_awkward_paths(tmp_path: Path) -> None:
+    config, worktrees = tmp_path / "config.toml", tmp_path / 'we"ird\\dir'
+    config.write_text("model = 'x'\n", encoding="utf-8")
+    skills.codex_grant(config, worktrees)
+    table = tomllib.loads(config.read_text(encoding="utf-8"))["sandbox_workspace_write"]
+    assert table["writable_roots"] == [str(worktrees)]
+    assert skills.codex_grant(config, worktrees) == ""  # granted: nothing to do
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "sandbox_workspace_write = { network_access = true }\n",
+        "sandbox_workspace_write.network_access = true\n",
+        "# " + "/wt" + "\n[sandbox_workspace_write]\nnetwork_access = true\n",
+    ],
+)
+def test_codex_grant_leaves_other_forms_alone(tmp_path: Path, text: str) -> None:
+    config, worktrees = tmp_path / "config.toml", Path("/wt")
+    config.write_text(text, encoding="utf-8")
+    assert 'writable_roots = ["/wt"]' in skills.codex_grant(config, worktrees)
+    assert config.read_text(encoding="utf-8") == text
+
+
+def test_codex_grant_leaves_unreadable_config(tmp_path: Path) -> None:
+    config = tmp_path / "config.toml"
+    for raw in (b"\xff\xfe\x00bad", b"model = = 1\n"):
+        config.write_bytes(raw)
+        assert "could not be read" in skills.codex_grant(config, tmp_path / "wt")
+        assert config.read_bytes() == raw
+
+
+def test_grant_check_normalises_listed_folders(
+    store_paths: StorePaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "h"
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    monkeypatch.setenv("HOME", str(home))
+    store_paths.worktrees.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(store_paths.worktrees)
+    settings_file = home / ".claude" / "settings.json"
+    settings_file.parent.mkdir(parents=True)
+    forms = [
+        f"{store_paths.worktrees}/",
+        f"{link}",
+        str(store_paths.worktrees.parent),
+        str(store_paths.worktrees.parent) + "/../" + store_paths.worktrees.parent.name,
+    ]
+    if store_paths.worktrees.is_relative_to(home):
+        forms.append("~/" + str(store_paths.worktrees.relative_to(home)))
+    for form in forms:
+        settings_file.write_text(
+            json.dumps({"permissions": {"additionalDirectories": [form]}}), encoding="utf-8"
+        )
+        assert skills.grant_missing("claude") is None, form
+    settings_file.write_text(
+        json.dumps({"permissions": {"additionalDirectories": [str(tmp_path / "other")]}}),
+        encoding="utf-8",
+    )
+    assert skills.grant_missing("claude") == MISSING
+
+
+def test_tilde_form_counts_as_granted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "h"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("KENGASH_HOME", str(home / ".kengash"))
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    target = home / ".claude" / "settings.json"
+    target.parent.mkdir(parents=True)
+    target.write_text(
+        json.dumps({"permissions": {"additionalDirectories": ["~/.kengash/worktrees"]}}),
+        encoding="utf-8",
+    )
+    assert skills.grant_missing("claude") is None
+
+
+@pytest.mark.usefixtures("solo")
+def test_cli_take_without_grant_exits_4(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(skills, "home_folder", lambda: tmp_path / "bare")
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    result = CliRunner().invoke(app, ["take", "7b55e0c1"])
+    assert result.exit_code == 4
+    assert "kengash skills install --global" in result.output + (result.stderr or "")
+
+
+def test_doctor_survives_a_project_with_invalid_settings(
+    store_paths: StorePaths, registered_repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(skills, "home_folder", lambda: tmp_path / "bare")
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    projects.init_project(other)
+    settings.set_values(store_paths, "other", {"mode": "solo"})
+    broken = store_paths.project("payments-api").settings  # registered first: read first
+    broken.write_text("mode: bogus\n", encoding="utf-8")
+    messages = [p.message for p in projects.doctor().problems]
+    assert MISSING in messages

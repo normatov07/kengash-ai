@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
@@ -436,16 +437,20 @@ def install_grant(settings_path: Path, worktrees: Path) -> str:
 
 def codex_grant(config_path: Path, worktrees: Path) -> str:
     """Let Codex write in kengash worktrees: append a `[sandbox_workspace_write]` table to an
-    existing `config.toml`; when the table is there, the line to add by hand; "" with no file."""
+    existing `config.toml`; when that key or table is there, the line to add by hand; "" with
+    no file or when it is granted. A file that cannot be read or parsed is left alone."""
+    if not config_path.is_file():
+        return ""
     try:
-        text = config_path.read_text(encoding="utf-8") if config_path.is_file() else None
-    except OSError:
-        return ""
-    if text is None:
-        return ""
-    line = f'writable_roots = ["{worktrees}"]'
-    if re.search(r"^\s*\[sandbox_workspace_write\]", text, re.MULTILINE):
-        if str(worktrees) in text:
+        text = config_path.read_text(encoding="utf-8")
+        parsed = tomllib.loads(text)
+    except (OSError, ValueError):  # UnicodeDecodeError and TOMLDecodeError are ValueErrors
+        return f"{config_path} could not be read, so Codex is not granted the worktrees folder"
+    line = f"writable_roots = [{json.dumps(str(worktrees))}]"
+    if "sandbox_workspace_write" in parsed:
+        table = parsed["sandbox_workspace_write"]
+        roots = table.get("writable_roots") if isinstance(table, dict) else None
+        if isinstance(roots, list) and str(worktrees) in roots:
             return ""
         return f"add to [sandbox_workspace_write] in {config_path}: {line}"
     joiner = "" if not text or text.endswith("\n") else "\n"
@@ -453,9 +458,18 @@ def codex_grant(config_path: Path, worktrees: Path) -> str:
     return f"worktrees: granted {worktrees} to Codex in {config_path}"
 
 
+def _normal(path: str) -> Path:
+    """A listed folder as a comparable path: `~` expanded, links followed when it exists."""
+    expanded = Path(path).expanduser()
+    try:
+        return expanded.resolve()
+    except (OSError, RuntimeError):
+        return expanded
+
+
 def grant_missing(agent: str, *, home: Path | None = None) -> str | None:
     """The warning when `agent` cannot edit kengash worktrees unasked: only Claude Code, whose
-    user settings must list the folder; None otherwise."""
+    user settings must list the folder (or a folder above it); None otherwise."""
     if agent != "claude":
         return None
     path = (home or home_folder()) / ".claude" / "settings.json"
@@ -464,7 +478,15 @@ def grant_missing(agent: str, *, home: Path | None = None) -> str | None:
         listed = data["permissions"]["additionalDirectories"]
     except (OSError, ValueError, KeyError, TypeError):
         return GRANT_MISSING
-    return None if isinstance(listed, list) and str(_worktrees()) in listed else GRANT_MISSING
+    if not isinstance(listed, list):
+        return GRANT_MISSING
+    wanted = _normal(str(_worktrees()))
+    for entry in listed:
+        if isinstance(entry, str) and entry:
+            folder = _normal(entry)
+            if folder == wanted or folder in wanted.parents:
+                return None
+    return GRANT_MISSING
 
 
 def plugin_manifest() -> dict[str, object]:
