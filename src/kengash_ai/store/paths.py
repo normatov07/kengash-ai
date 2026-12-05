@@ -43,6 +43,13 @@ class ProjectPaths:
     def archive(self) -> Path:
         return self.root / "archive"
 
+    @property
+    def threads(self) -> Path:
+        return self.root / "threads"
+
+    def thread(self, ticket_id: str) -> Path:
+        return self.threads / f"{ticket_id}.jsonl"
+
     def folder(self, folder: Folder) -> Path:
         return self.root / "tasks" / folder.value
 
@@ -118,6 +125,10 @@ class StorePaths:
     @property
     def loops(self) -> Path:
         return self.runtime / "loops"
+
+    @property
+    def holds(self) -> Path:
+        return self.runtime / "holds"
 
     @property
     def viewers(self) -> Path:

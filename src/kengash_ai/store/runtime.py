@@ -16,6 +16,7 @@ from kengash_ai.model import (
     KengashError,
     LoopLease,
     RelayIntent,
+    SessionHold,
     SlotTable,
     TicketState,
     Trust,
@@ -121,6 +122,26 @@ def save_worker(paths: StorePaths, record: WorkerRecord) -> None:
 def drop_worker(paths: StorePaths, worker_id: str) -> None:
     with _WORKER_LOCK:
         (paths.workers / f"{worker_id}.json").unlink(missing_ok=True)
+
+
+def load_hold(paths: StorePaths, ticket_id: str) -> SessionHold | None:
+    """The session hold on a ticket (SP23); None when there is none."""
+    path = paths.holds / f"{ticket_id}.json"
+    return _load(path, SessionHold) if path.exists() else None
+
+
+def load_holds(paths: StorePaths) -> list[SessionHold]:
+    if not paths.holds.is_dir():
+        return []
+    return [_load(path, SessionHold) for path in sorted(paths.holds.glob("*.json"))]
+
+
+def save_hold(paths: StorePaths, hold: SessionHold) -> None:
+    _save(paths.holds / f"{hold.ticket}.json", hold)  # atomic_write makes the file 0600
+
+
+def drop_hold(paths: StorePaths, ticket_id: str) -> None:
+    (paths.holds / f"{ticket_id}.json").unlink(missing_ok=True)
 
 
 def load_viewer(paths: StorePaths, key: str) -> ViewerRecord | None:
