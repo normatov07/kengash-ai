@@ -1005,15 +1005,24 @@ def take(
     take_over: Annotated[
         bool, typer.Option("--take-over", help="Take it from a live session that holds it.")
     ] = False,
+    claim: Annotated[
+        str | None,
+        typer.Option("--claim", help="The key `kengash take` printed: take your ticket again."),
+    ] = None,
     as_json: AsJson = False,
 ) -> None:
-    """Take a solo or lead ticket's step into this session and print its brief (SP23)."""
+    """Take a solo or lead ticket's step into this session and print its brief (SP23); with
+    no id, the scope line comes first."""
     with _errors():
-        scope = project if ticket_id is not None else _scope(project, all_)[0]
-        taken = session.take(ticket_id, project=scope, take_over=take_over)
+        scope, label = (project, "") if ticket_id is not None else _scope(project, all_)
+        taken = session.take(ticket_id, project=scope, take_over=take_over, claim=claim)
+        taken.scope = taken.project if ticket_id is not None else scope or "all"
     if as_json:
         _emit_json(taken)
-    elif taken.next == "wait":
+        return
+    if label:
+        typer.echo(label)
+    if taken.next == "wait":
         typer.echo(f"wait: {taken.id} {taken.step} runs on a worker")
     else:
         typer.echo(taken.brief)

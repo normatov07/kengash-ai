@@ -7,7 +7,7 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 ## Interface
 
 - `stats [-p PROJECT] [--days N]` (SP20 spec §3.4); a session's implementer row reads `implementer <cli> (session): N runs, - tokens, …` (SP23).
-- SP23 in-session steps: `take [ID] [-p P] [--all] [--take-over] [--json]` prints the brief, or `wait: <id> <step> runs on a worker`; `done ID --claim KEY [-p P] [--json]` reads the reply on stdin and prints `<id> submitted; run: kengash wait` (exit 1 with the reason when it is rejected); `release ID --claim KEY` (`<id> released; waiting for a session: kengash take <id>`); `thread ID [--open] [--json]` (`#<n> <mm-dd HH:MM> <by> <kind> [<finding> <status>]: <text>` per entry); `comment ID TEXT [--to ROLE] [--by WHO]` (`comment #<n> on <id> to <role>`); `skills show NAME --role [-p P]` prints a role skill.
+- SP23 in-session steps: `take [ID] [-p P] [--all] [--take-over] [--claim KEY] [--json]` prints the brief, or `wait: <id> <step> runs on a worker`, after `scope: …` when no ID is given (`--json` carries `scope`: the slug, `all`, or the ticket's project); a ticket a live session holds needs `--claim KEY` (its holder) or `--take-over`; `done ID --claim KEY [-p P] [--json]` reads the reply on stdin and prints `<id> submitted; run: kengash wait` (exit 1 with the reason when it is rejected); `release ID --claim KEY` (`<id> released; waiting for a session: kengash take <id>`); `thread ID [--open] [--json]` (`#<n> <mm-dd HH:MM> <by> <kind> [<finding> <status>]: <text>` per entry); `comment ID TEXT [--to ROLE] [--by WHO]` (`comment #<n> on <id> to <role>`); `skills show NAME --role [-p P]` prints a role skill.
 - `memory harvest [--hook|--plan ID]`, `memory forget TEXT`, `ticket add --check` (SP18).
 - `kengash --version` prints `kengash-ai <version>` and exits 0. Skills use this line to confirm the right binary is on PATH; `doctor` also accepts an older install's `super-harness <version>`.
 - `kengash --help` lists commands and options.
@@ -73,3 +73,4 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 - 2026-12-05: `next` lines carry the mode, `session` or a lead helper's `<provider>/<model>`, and ` (resume)`; `run` hands solo and lead tickets to workers (SP23).
 - 2026-12-05: `resume` leaves a paused solo or lead ticket waiting for a session (`skipped <id>: waiting for a session: kengash take <id>`), listed by `next` as resume (SP23 review).
 - 2026-12-05: `take`, `done`, `release`, `thread`, `comment`, `skills show --role`; `stats` shows session tokens as `-` (SP23).
+- 2026-12-05: `take` with no ID prints its scope first and sets `scope` on `--json`; `take ID --claim KEY` takes a held ticket again (SP23 review).

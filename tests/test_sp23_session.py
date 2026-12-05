@@ -17,7 +17,15 @@ from typer.testing import CliRunner
 
 from kengash_ai import journal, settings
 from kengash_ai.cli import app
-from kengash_ai.model import Event, SessionHold, SlotEntry, ThreadEntry, UserError, utc_now
+from kengash_ai.model import (
+    Event,
+    SessionHold,
+    SlotEntry,
+    SlotTable,
+    ThreadEntry,
+    UserError,
+    utc_now,
+)
 from kengash_ai.ops import (
     conductors,
     controls,
@@ -41,6 +49,7 @@ IMPLEMENTING = "in_process/under_implementation"
 REVIEWING = "in_process/under_review"
 SUBMITTED = "submitted; run: kengash wait"
 WAITING = f"waiting for a session: kengash take {TICKET}"
+HELD = "take it with --claim KEY or --take-over"
 ME = conductors.Conductor(pid=os.getpid(), agent="claude", command="python", detected=True)
 WORK = {
     "summary": "Added retry with backoff.",
@@ -131,6 +140,7 @@ def test_take_claims_and_prints_the_brief(
     brief = result.stdout
     assert f"Work in: {solo.worktree}" in brief
     assert f"Finish with: kengash done {TICKET} --claim {hold.key} < reply.json" in brief
+    assert f"Take it again with: kengash take {TICKET} --claim {hold.key}" in brief
     assert "Load your role: kengash skills show --role implement" in brief
     assert "Files: retry.py" in brief and "## Acceptance\n- [ ] retries 3 times" in brief
     assert '"handoff":' in brief and prompts.RETRY_NOTE not in brief
@@ -142,8 +152,12 @@ def test_take_claims_and_prints_the_brief(
     [started] = _types(journal_events, "step.start")
     assert (claimed["by"], started["by"], started["provider"]) == ("session", "session", "claude")
     assert started["model"] == "sonnet"  # the implementer's fallback on claude
-    again = session.take(TICKET, project=None)  # the holder itself may take it again
-    assert (again.next, again.model) == ("work", "sonnet") and again.key != hold.key
+    with pytest.raises(UserError, match=rf"^held by claude pid {os.getpid()}; {HELD}$"):
+        session.take(TICKET, project=None)  # the same pid proves nothing: helpers share it
+    with pytest.raises(UserError, match=r"^not your claim$"):
+        session.take(TICKET, project=None, claim="000000000000")
+    again = session.take(TICKET, project=None, claim=hold.key)  # its holder takes it again
+    assert (again.next, again.model, again.key) == ("work", "sonnet", hold.key)
 
 
 def test_take_refuses_a_team_ticket(solo: Engine, store_paths: StorePaths) -> None:
@@ -162,7 +176,7 @@ def test_take_refuses_a_held_ticket_and_take_over_wins(
 ) -> None:
     _at(solo, SESSION)
     _hold(store_paths, stranger)
-    with pytest.raises(UserError, match=f"^held by codex pid {stranger}; take it with --take-over"):
+    with pytest.raises(UserError, match=f"^held by codex pid {stranger}; {HELD}$"):
         session.take(TICKET, project=None)
     with pytest.raises(UserError, match="nothing to take"):
         session.take(None, project=SLUG)  # another session's ticket is not on offer
@@ -288,7 +302,7 @@ def test_complete_hands_back_failing_checks_then_goes_on_after_the_turns(
     [handed] = _types(journal_events, "ticket.session")
     assert handed["reason"] == f"checks failed: {headline}"
     _no_worker(store_paths)
-    again = session.take(TICKET, project=None)
+    again = session.take(TICKET, project=None, claim=taken.key)
     assert again.brief.startswith(f"{prompts.RETRY_NOTE}\n\n## Check output\n{headline}")
     _submit(solo, again)
     went_on = session.complete(TICKET, project=None)  # no fix turn left: on to run_tests
@@ -312,13 +326,40 @@ def test_complete_hands_back_a_refused_commit(
     back = session.complete(TICKET, project=None)
     assert back == session.Done(TICKET, SESSION, "fix", "commit refused: lint: add fixed")
     assert runtime.load_hold(store_paths, TICKET) is not None
+    assert solo.state().session_turns == 1  # a refusal spends a fix turn, as checks do
     _no_worker(store_paths)
-    again = session.take(TICKET, project=None)
+    with pytest.raises(UserError, match=r"^nothing to take; run: kengash wait$"):
+        session.take(None, project=SLUG)  # a sibling helper is not offered the held ticket
+    again = session.take(TICKET, project=None, claim=taken.key)
     assert "## Check output\ncommit refused: lint: add fixed" in again.brief
     (solo.worktree / "fixed").write_text("ok\n", encoding="utf-8")
     _submit(solo, again)
     assert session.complete(TICKET, project=None).next == "wait"
     assert solo.ticket().sections.get("Check output", "") == ""
+
+
+def test_refused_commits_share_the_fix_turns_then_fail_the_ticket(
+    solo: Engine, store_paths: StorePaths, spawned: list[list[str]], journal_events: Events
+) -> None:
+    _settings_with_checks(store_paths, turns=1)
+    hook = solo.repo / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\ntest -f fixed || { echo 'lint: add fixed'; exit 1; }\n")
+    hook.chmod(0o755)
+    taken = session.take(TICKET, project=None)
+    _submit(solo, taken)
+    assert session.complete(TICKET, project=None).next == "fix"  # failing checks: the one turn
+    _no_worker(store_paths)
+    (solo.worktree / "fixed.txt").write_text("ok\n", encoding="utf-8")  # the checks pass now
+    _submit(solo, session.take(TICKET, project=None, claim=taken.key))
+    failed = session.complete(TICKET, project=None)  # the hook refuses: no turn left
+    reason = "commit refused: lint: add fixed"
+    assert failed == session.Done(TICKET, "in_process/failed", "gate", reason)
+    assert solo.ticket().meta.status == "in_process/failed"
+    assert (solo.state().session_turns, runtime.load_hold(store_paths, TICKET)) == (0, None)
+    assert runtime.load_slots(store_paths).held == []
+    assert not (store_paths.runtime / "replies" / f"{TICKET}.json").exists()
+    failures = [e["reason"] for e in journal_events() if e.get("status") == "in_process/failed"]
+    assert failures == [reason]
 
 
 def test_complete_commits_and_starts_the_review_worker(
@@ -457,7 +498,7 @@ def test_take_accepts_a_paused_ticket_at_a_session_step(
     assert (taken.next, solo.ticket().meta.status) == ("work", IMPLEMENTING)
     _at(solo, "in_process/needs_approval")
     with pytest.raises(UserError, match="needs_approval; nothing to take"):
-        session.take(TICKET, project=None)
+        session.take(TICKET, project=None, claim=taken.key)
 
 
 def test_a_dead_done_job_fails_the_ticket_for_a_new_take(
@@ -470,7 +511,7 @@ def test_a_dead_done_job_fails_the_ticket_for_a_new_take(
     runtime.save_worker(store_paths, record.model_copy(update={"pid": _dead_pid()}))
     assert waiting.check_workers(store_paths) == [TICKET]
     assert solo.ticket().meta.status == "in_process/failed"
-    assert session.take(TICKET, project=None).next == "work"
+    assert session.take(TICKET, project=None, claim=taken.key).next == "work"
 
 
 def test_take_waits_for_a_free_slot_on_the_conductors_provider(
@@ -499,3 +540,46 @@ def test_release_hands_the_ticket_back(solo: Engine, store_paths: StorePaths) ->
     assert runtime.load_hold(store_paths, TICKET) is None
     assert runtime.load_slots(store_paths).held == []
     assert controls.RESUMABLE[-1] == SESSION
+
+
+def test_a_helpers_bare_take_skips_a_held_ticket_and_the_key_takes_it_again(
+    solo: Engine, store_paths: StorePaths
+) -> None:
+    taken = session.take(None, project=SLUG)  # one helper of a lead session
+    assert taken.id == TICKET
+    with pytest.raises(UserError, match=r"^nothing to take; run: kengash wait$"):
+        session.take(None, project=SLUG)  # its sibling, under the same pid
+    refused = runner.invoke(app, ["take", TICKET])
+    assert refused.exit_code == 1 and HELD in refused.stderr
+    again = runner.invoke(app, ["take", TICKET, "--claim", taken.key])
+    assert again.exit_code == 0, again.output
+    assert f"kengash done {TICKET} --claim {taken.key} < reply.json" in again.stdout
+    hold = runtime.load_hold(store_paths, TICKET)
+    assert hold is not None and hold.key == taken.key
+
+
+def test_take_with_no_id_names_its_scope_first(solo: Engine, store_paths: StorePaths) -> None:
+    result = runner.invoke(app, ["take", "--project", SLUG])
+    assert result.exit_code == 0, result.output
+    first, rest = result.stdout.split("\n", 1)
+    assert first == f"scope: {SLUG}" and f"Work in: {solo.worktree}" in rest
+    hold = runtime.load_hold(store_paths, TICKET)
+    assert hold is not None
+    session.release(TICKET, claim=hold.key, project=None)
+    data = json.loads(runner.invoke(app, ["take", "--all", "--json"]).stdout)
+    assert (data["scope"], data["id"], data["next"]) == ("all", TICKET, "work")
+    by_id = runner.invoke(app, ["take", TICKET, "--claim", data["key"], "--json"])
+    assert json.loads(by_id.stdout)["scope"] == SLUG
+    text = runner.invoke(app, ["take", TICKET, "--claim", data["key"]]).stdout
+    assert not text.startswith("scope:")
+
+
+def test_a_dead_sessions_slot_is_free_again(solo: Engine, store_paths: StorePaths) -> None:
+    limits = {"claude": 1, "codex": 3, "antigravity": 2}
+    settings.set_values(store_paths, SLUG, {"sessions.per_provider": limits})
+    gone = SlotEntry(
+        provider="claude", project=SLUG, ticket="a91b3d07", step="implement", pid=_dead_pid()
+    )
+    runtime.save_slots(store_paths, SlotTable(held=[gone]))  # its session died holding it
+    assert session.take(TICKET, project=None).next == "work"
+    assert [slot.ticket for slot in runtime.load_slots(store_paths).held] == [TICKET]

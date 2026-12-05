@@ -80,6 +80,7 @@ class Taken:
     model: str | None
     brief: str
     next: Literal["work", "wait"]
+    scope: str = ""  # what a `take` with no id looked through: a slug or "all"
 
 
 @dataclass
@@ -114,16 +115,23 @@ class _Claimed:
     again: str  # the check or hook output a hand-back left, shown first
 
 
-def take(ticket_id: str | None, *, project: str | None, take_over: bool = False) -> Taken:
+def take(
+    ticket_id: str | None,
+    *,
+    project: str | None,
+    take_over: bool = False,
+    claim: str | None = None,
+) -> Taken:
     """Claim a solo or lead ticket's read or edit step for the calling session and build its
-    brief; with no id, the first ticket `next` offers a session in scope. A ticket whose next
-    step is a review, a shell step or a solo escalation round starts its worker instead."""
+    brief; with no id, the first ticket `next` offers a session in scope. A ticket a live
+    session holds needs its `claim` key or `take_over`. A ticket whose next step is a
+    review, a shell step or a solo escalation round starts its worker instead."""
     paths = StorePaths.default()
     me = conductors.conductor()
     if ticket_id is None:
-        ticket_id = _first(paths, project, me)
+        ticket_id = _first(paths, project)
     slug, _ = records.locate_ticket(paths, ticket_id, project)
-    claimed = _claim(paths, slug, ticket_id, me, take_over=take_over)
+    claimed = _claim(paths, slug, ticket_id, me, take_over=take_over, claim=claim)
     worktree = str(paths.worktree(slug, ticket_id))
     if isinstance(claimed, str):
         return Taken(ticket_id, slug, claimed, worktree, "", None, "", "wait")
@@ -131,20 +139,26 @@ def take(ticket_id: str | None, *, project: str | None, take_over: bool = False)
     return Taken(ticket_id, slug, claimed.step, worktree, claimed.key, claimed.model, text, "work")
 
 
-def _first(paths: StorePaths, project: str | None, me: conductors.Conductor) -> str:
+def _first(paths: StorePaths, project: str | None) -> str:
     """The first runnable ticket a session takes: a session or helper line, or a resume,
-    that no other live session holds."""
+    that no live session holds, this pid's included (a lead's helpers share it)."""
     for item in queue.next_tickets(project).runnable:
         if not (item.session or item.resume):
             continue
         hold = runtime.load_hold(paths, item.id)
-        if hold is None or hold.pid == me.pid or not lifecycle.pid_alive(hold.pid):
+        if hold is None or not lifecycle.pid_alive(hold.pid):
             return item.id
     raise UserError(NOTHING)
 
 
 def _claim(
-    paths: StorePaths, slug: str, ticket_id: str, me: conductors.Conductor, *, take_over: bool
+    paths: StorePaths,
+    slug: str,
+    ticket_id: str,
+    me: conductors.Conductor,
+    *,
+    take_over: bool,
+    claim: str | None,
 ) -> _Claimed | str:
     """Under the project lock, claim the ticket's step for `me` as `controls._claim` claims
     it for a worker; the step's name when a worker runs it instead (started here, or running
@@ -158,9 +172,12 @@ def _claim(
         if lifecycle.mode_of(resolved, ticket) == "team":
             raise UserError(f"team ticket: use kengash run {ticket_id}")
         hold = runtime.load_hold(paths, ticket_id)
-        live = hold is not None and lifecycle.pid_alive(hold.pid)
-        if hold is not None and live and hold.pid != me.pid and not take_over:
-            raise UserError(f"held by {hold.agent} pid {hold.pid}; take it with --take-over")
+        mine = hold is not None and claim is not None and secrets.compare_digest(claim, hold.key)
+        if hold is not None and lifecycle.pid_alive(hold.pid) and not (mine or take_over):
+            if claim is not None:
+                raise UserError(NOT_YOURS)
+            held = f"held by {hold.agent} pid {hold.pid}"  # a pid proves nothing: helpers share it
+            raise UserError(f"{held}; take it with --claim KEY or --take-over")
         held_step = hold is not None and hold.step == ticket.step
         at_step = ticket.step is not None and ticket.status == lifecycle.step_status(
             resolved, ticket.step
@@ -176,7 +193,8 @@ def _claim(
             state.streaks, state.plan_rounds = {}, 0
         step = _step_of(resolved, ticket, state)
         if lifecycle.session_step(resolved, ticket, step) and not state.worker_round:
-            return _claim_session(paths, slug, doc, state, resolved, step, me)
+            key = hold.key if hold is not None and mine else None  # its holder keeps the key
+            return _claim_session(paths, slug, doc, state, resolved, step, me, key=key)
         if hold is not None:  # the step is a worker's: no session holds it
             runtime.drop_hold(paths, ticket_id)
     return _to_worker(slug, ticket_id)
@@ -208,10 +226,12 @@ def _claim_session(
     resolved: Settings,
     step: str,
     me: conductors.Conductor,
+    *,
+    key: str | None,
 ) -> _Claimed:
     """Claim `step` for the session (the caller holds the project lock): its paths, a slot on
     the conductor's provider under the conductor's pid, the worktree, the ticket's mode, a
-    new hold, and `ticket.claimed` and `step.start` by `session`."""
+    hold (under `key`, else a new one), and `ticket.claimed` and `step.start` by `session`."""
     ticket = doc.meta
     clash = controls.path_clash(paths, slug, resolved, ticket, step)
     if clash is not None:
@@ -242,7 +262,7 @@ def _claim_session(
     if resolved.kind_of(step) == "edit":
         steps.catch_up(job)
         state.start_commit = gitops.head(job.worktree)  # agent commits fold into the step's
-    key = secrets.token_hex(KEY_BYTES)
+    key = key or secrets.token_hex(KEY_BYTES)
     hold = SessionHold(
         ticket=ticket.id,
         project=slug,
@@ -330,6 +350,8 @@ def brief(paths: StorePaths, slug: str, ticket_id: str, *, key: str, again: str 
         f"Reply with JSON like this, in a reply.json outside the worktree and the repo "
         f"(kengash commits every file in the worktree):\n```json\n{example}\n```",
         f"Finish with: kengash done {ticket_id} --claim {key} < reply.json",
+        f"Handed back (failing checks, a refused commit)? Take it again with: "
+        f"kengash take {ticket_id} --claim {key}",
     ]
     return "\n\n".join(parts)
 
@@ -423,9 +445,10 @@ def _reply_path(paths: StorePaths, ticket_id: str) -> Path:
 
 def complete(ticket_id: str, *, project: str | None) -> Done:
     """The `done` job: run the checks once (unless the reply is BLOCKED), commit, write the
-    step's result and route it. Failing checks while `checks.turns` remain, or a refused
-    commit, hand the step back to the session at SESSION, its hold kept; then the next step
-    waits for a session, starts its worker, or the ticket merges or stops at a gate."""
+    step's result and route it. Failing checks or a refused commit while `checks.turns`
+    remain hand the step back to the session at SESSION, its hold kept (a refused commit
+    past them fails the ticket); then the next step waits for a session, starts its
+    worker, or the ticket merges or stops at a gate."""
     paths = StorePaths.default()
     slug, _ = records.locate_ticket(paths, ticket_id, project)
     job = steps.job_for(paths, slug, ticket_id)
@@ -468,7 +491,7 @@ def complete(ticket_id: str, *, project: str | None) -> Done:
         try:
             failed = steps.commit_step(job, ready, ran, repair=False)
         except gitops.CommitFailed as exc:
-            return _commit_refused(job, step, exc)
+            return _commit_refused(job, ready, exc)
         if failed is not None:
             return Done(ticket_id, failed.status, "gate", failed.reason)
         _committed(job, step, ran)
@@ -504,12 +527,27 @@ def _check(job: steps.Job, ready: steps.Ready, ran: steps.Ran) -> Done | None:
     return _hand_back(job, step, f"{CHECKS_FAILED}: {headline}", turns=turn + 1)
 
 
-def _commit_refused(job: steps.Job, step: str, exc: gitops.CommitFailed) -> Done:
-    """A refused commit goes back to the session with the hook's last lines."""
+def _commit_refused(job: steps.Job, ready: steps.Ready, exc: gitops.CommitFailed) -> Done:
+    """A refused commit goes back to the session with the hook's last lines while fix turns
+    remain (one `checks.turns` budget with failing checks); then the ticket fails, as a
+    worker's does, and its hold goes."""
+    paths, ticket_id = job.paths, job.ticket_id
     lines = exc.output.strip().splitlines()
     reason = f"{COMMIT_REFUSED}: {lines[-1] if lines else exc}"
-    shown = "\n".join(lines[-HOOK_LINES:])
-    return _hand_back(job, step, reason, output=redact(f"{reason}\n```text\n{shown}\n```"))
+    turn = runtime.load_ticket_state(paths, ticket_id).session_turns
+    if turn < ready.resolved.checks.turns:
+        shown = "\n".join(lines[-HOOK_LINES:])
+        output = redact(f"{reason}\n```text\n{shown}\n```")
+        return _hand_back(job, ready.step, reason, turns=turn + 1, output=output)
+    _reply_path(paths, ticket_id).unlink(missing_ok=True)
+    status = steps.fail_ticket(paths, job.slug, ticket_id, reason)
+    if status == workflow.FAILED:
+        with locked(steps.project_lock(paths, job.slug)):
+            runtime.drop_hold(paths, ticket_id)
+            state = runtime.load_ticket_state(paths, ticket_id)
+            state.session_turns = 0
+            runtime.save_ticket_state(paths, ticket_id, state)
+    return Done(ticket_id, status, "gate", reason)
 
 
 def _hand_back(

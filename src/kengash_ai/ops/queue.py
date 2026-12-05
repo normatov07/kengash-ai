@@ -6,7 +6,7 @@ from functools import cache
 
 from kengash_ai import scheduler, settings, workflow
 from kengash_ai.model import Doc, Folder, Gate, Mode, ProviderStatus, Settings, Ticket, split_cli
-from kengash_ai.ops import agents, conductors, lifecycle, records, waiting
+from kengash_ai.ops import agents, conductors, lifecycle, records, slots, waiting
 from kengash_ai.ops.workspace import GATES
 from kengash_ai.store import runtime
 from kengash_ai.store.paths import StorePaths
@@ -143,8 +143,8 @@ def compute(paths: StorePaths, project: str | None) -> Queue:
                         weights.get(ticket.id, 0),
                     )
                 )
-    slots = runtime.load_slots(paths)
-    held = [scheduler.Held(entry.project, entry.provider) for entry in slots.held]
+    table = runtime.load_slots(paths)  # a dead session's slot holds nothing back (SP23)
+    held = [scheduler.Held(e.project, e.provider) for e in table.held if not slots.gone(e)]
     claims = runtime.load_claims(paths).last
     selection = scheduler.select(candidates, busy, held, _limits(machine), limits, claims)
     found.held_back |= selection.held_back

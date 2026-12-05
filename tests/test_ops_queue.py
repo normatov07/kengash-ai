@@ -1,3 +1,4 @@
+import subprocess
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,7 +52,7 @@ def test_slots_pauses_and_settings_hold_tickets_back(
     documents.save_ticket(project, make_ticket(touches=["a"]))
     documents.save_ticket(project, make_ticket("a91b3d07", touches=["b"], workflow="nope"))
     held = [
-        SlotEntry(provider="claude", project="other", ticket=f"0000000{n}", step="plan", pid=n)
+        SlotEntry(provider="claude", project="other", ticket=f"0000000{n}", step="plan", pid=1)
         for n in range(3)
     ]
     runtime.save_slots(store_paths, SlotTable(held=held))
@@ -70,6 +71,23 @@ def test_slots_pauses_and_settings_hold_tickets_back(
     project.settings.write_text(off, encoding="utf-8")
     held_back = queue.next_tickets().held_back
     assert held_back["7b55e0c1"] == "role security-reviewer is off and blocking"
+
+
+def test_a_dead_holders_slot_holds_nothing_back(
+    store_paths: StorePaths, registered_repo: Path, make_ticket: Make
+) -> None:
+    documents.save_ticket(store_paths.project("payments-api"), make_ticket(touches=["a"]))
+    held = [
+        SlotEntry(provider="claude", project="other", ticket=f"0000000{n}", step="plan", pid=1)
+        for n in range(3)
+    ]
+    runtime.save_slots(store_paths, SlotTable(held=held))
+    assert queue.next_tickets().held_back == {"7b55e0c1": "no free claude slot"}
+    done = subprocess.Popen(["true"])
+    done.wait()  # a session that died holding its slot (SP23)
+    held[2] = held[2].model_copy(update={"pid": done.pid})
+    runtime.save_slots(store_paths, SlotTable(held=held))
+    assert [t.id for t in queue.next_tickets().runnable] == ["7b55e0c1"]
 
 
 def test_next_starts_overlapping_tickets_that_plan(
