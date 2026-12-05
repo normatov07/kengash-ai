@@ -125,15 +125,24 @@ def drop_worker(paths: StorePaths, worker_id: str) -> None:
 
 
 def load_hold(paths: StorePaths, ticket_id: str) -> SessionHold | None:
-    """The session hold on a ticket (SP23); None when there is none."""
-    path = paths.holds / f"{ticket_id}.json"
-    return _load(path, SessionHold) if path.exists() else None
+    """The session hold on a ticket (SP23); None when there is none or it cannot be read."""
+    return _hold(paths.holds / f"{ticket_id}.json")
+
+
+def _hold(path: Path) -> SessionHold | None:
+    if not path.exists():
+        return None
+    try:
+        return _load(path, SessionHold)
+    except (KengashError, OSError):  # a hold nobody can read holds no ticket
+        return None
 
 
 def load_holds(paths: StorePaths) -> list[SessionHold]:
     if not paths.holds.is_dir():
         return []
-    return [_load(path, SessionHold) for path in sorted(paths.holds.glob("*.json"))]
+    found = [_hold(path) for path in sorted(paths.holds.glob("*.json"))]
+    return [hold for hold in found if hold is not None]
 
 
 def save_hold(paths: StorePaths, hold: SessionHold) -> None:

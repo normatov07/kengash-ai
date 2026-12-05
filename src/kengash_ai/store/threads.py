@@ -30,7 +30,13 @@ def append(path: Path, entries: Sequence[ThreadEntry]) -> None:
     """Add one JSON line per entry, then fsync."""
     path.parent.mkdir(parents=True, exist_ok=True)
     text = "".join(entry.model_dump_json() + "\n" for entry in entries)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(text)
+    with path.open("ab+") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        if size:
+            handle.seek(size - 1)
+            if handle.read(1) != b"\n":  # a crash cut the last line: end it, keep ours whole
+                text = "\n" + text
+        handle.seek(0, os.SEEK_END)
+        handle.write(text.encode("utf-8"))
         handle.flush()
         os.fsync(handle.fileno())
