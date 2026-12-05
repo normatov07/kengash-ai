@@ -478,7 +478,7 @@ def test_running_log_follows_each_attempt_and_clears(engine: Engine, fake_clis: 
     seen: list[str] = []
     real = steps._next_log
 
-    def spy(job: steps._Job) -> Path:
+    def spy(job: steps.Job) -> Path:
         path = real(job)
         running = runtime.load_ticket_state(engine.paths, engine.ticket_id).running
         seen.append(running.log.name if running else "")
