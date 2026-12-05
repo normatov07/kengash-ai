@@ -195,7 +195,7 @@ function threadRow({ entry: e, kids }, data) {
 function threadTab(data) {
   const deferred = data.thread.filter((e) => e.kind === "finding" && e.state === "deferred").length;
   const rows = threadRows(data.thread).filter(({ entry: e }) => state.resolved || e.kind !== "finding" || !RESOLVED.includes(e.state));
-  const retry = data.dispute || data.meta.status === "in_queue/parked";
+  const retry = data.can_retry;
   return html`<div class="t-row"><h2 class="t-h" style="margin: 0">Thread · ${data.open_findings} open · ${deferred} deferred</h2><button class="btn small end" type="button" data-resolved aria-pressed="${state.resolved ? "true" : "false"}">Show resolved</button></div>
     ${data.dispute ? html`<p class="t-p">A finding is disputed. Rule on it below: your comment settles it, or drop a finding.</p>` : ""}
     ${rows.length ? html`<div class="th-list">${rows.map((row) => threadRow(row, data))}</div>` : html`<div class="box"><div class="empty">No findings yet. Reviews and comments appear here.</div></div>`}
@@ -462,7 +462,7 @@ export function bind(root, app, data) {
       if (result) {
         state.draft = "";
         app.dirty = false;
-        app.toast(result.retried ? `${id} commented and sent on.` : `${id} commented.`);
+        app.toast(result.retried ? `${id} commented; retried.` : `${id} commented.`);
         await app.refresh();
       }
       return;

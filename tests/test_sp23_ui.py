@@ -236,3 +236,22 @@ def test_run_from_the_ui_hands_a_solo_ticket_to_workers(
     assert answer.status_code == 200 and spawned == [TICKET]
     path = documents.find_ticket(store_paths.project(SLUG), TICKET)
     assert path is not None and documents.load_ticket(path).meta.mode == "team"
+
+
+def test_retry_is_offered_only_when_an_approval_is_pending(
+    registered_repo: Path, store_paths: StorePaths, make_ticket: Callable[..., Doc[Ticket]]
+) -> None:
+    from kengash_ai.model import TicketState
+    from kengash_ai.store import runtime
+
+    documents.save_ticket(store_paths.project(SLUG), make_ticket(status="in_queue/parked"))
+    assert views.ticket_view(ticket_id=TICKET, project=None).can_retry is False  # user-parked
+    runtime.save_ticket_state(store_paths, TICKET, TicketState(approval="loop_cap"))
+    assert views.ticket_view(ticket_id=TICKET, project=None).can_retry is True  # cap-parked
+
+
+def test_a_dispute_gated_card_carries_the_dispute_chip(engine: Engine) -> None:
+    at_dispute_gate(engine)
+    cards = [c for col in views.board().columns for c in col.cards]
+    assert [(c.id, c.chip) for c in cards] == [(TICKET, "dispute")]
+    assert views.ticket_view(ticket_id=TICKET, project=None).can_retry is True

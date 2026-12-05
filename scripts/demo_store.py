@@ -245,7 +245,7 @@ def demo_dispute(paths: Any, slug: str, ticket_id: str, now: Any) -> None:
         },
         {
             "kind": "reply",
-            "by": "implementer (gemini)",
+            "by": "implementer (codex)",
             "finding": "F1",
             "status": "disputed",
             "text": "rebuild is cheap, measured 0.2 ms",
@@ -259,7 +259,7 @@ def demo_dispute(paths: Any, slug: str, ticket_id: str, now: Any) -> None:
         },
         {
             "kind": "reply",
-            "by": "implementer (gemini)",
+            "by": "implementer (codex)",
             "finding": "F1",
             "status": "disputed",
             "text": "the profile ran in debug mode",

@@ -402,6 +402,7 @@ class TicketView:
         default_factory=list
     )  # entries, each with its finding's state
     open_findings: int = 0  # findings a review must still give a verdict on
+    can_retry: bool = False  # a comment can also approve: parked or gated with an approval pending
     dispute: bool = False  # waiting for the user's ruling on a disputed finding
 
 
@@ -926,6 +927,10 @@ def ticket_view(
     found.grant = _grant(paths, slug)
     approval = runtime.load_ticket_state(paths, ticket.id).approval
     found.parked_at_cap = ticket.status == workflow.PARKED and approval == "loop_cap"
+    found.can_retry = approval is not None and ticket.status in (
+        workflow.NEEDS_APPROVAL,
+        workflow.PARKED,
+    )
     found.dispute = approval == "dispute" and (
         ticket.status in (workflow.NEEDS_APPROVAL, workflow.PARKED)
     )
