@@ -73,6 +73,16 @@ Then, in your agent:
 
 `/kengash:plan`, `/kengash:ticket` and `/kengash:loop` take an optional project name or folder at the end, such as `/kengash:loop payments-api` or `/kengash:ticket "<prompt>" ~/code/payments`; without one, planning uses the project you are in and `/kengash:loop` works every project. Every `--project/-p` option of `kengash` takes a name or a folder too. In Codex, type `$kengash-loop` and so on.
 
+## Run modes
+
+Each project has a mode, chosen at `kengash init` (`--mode`) and changed with `kengash settings set mode <solo|lead|team>` or in the UI's Settings. It applies to tickets not yet started.
+
+- **solo** (the default for new projects): your own agent session does the plan and implement steps one ticket at a time (`kengash take`, then `kengash done`), so permission prompts reach you live.
+- **lead**: your session leads and helpers work tickets in parallel.
+- **team**: a detached worker per step, many in parallel, as before.
+
+Reviews always run as separate workers. Every ticket keeps one review thread (`kengash thread <id>`, `kengash comment <id> "<text>"`): findings with the reason and the fix, the implementer's replies and the reviewers' verdicts. A disputed finding waits for your ruling (`kengash approve <id> --note "<text>"` or `--drop`). Inside a project's folder, `next`, `wait`, `status` and the other loop commands cover only that project; add `--all` for every project. Run `kengash skills install --global` once so Claude Code may edit kengash worktrees without prompts.
+
 ## Commands
 
 | Command | Does |
