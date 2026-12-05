@@ -18,6 +18,7 @@ from kengash_ai.model import (
     Doc,
     Event,
     Folder,
+    NeedsSetup,
     SessionHold,
     Settings,
     SlotEntry,
@@ -46,6 +47,7 @@ from kengash_ai.ops import (
     prompts,
     queue,
     records,
+    skills,
     slots,
     steps,
     thread,
@@ -128,6 +130,8 @@ def take(
     review, a shell step or a solo escalation round starts its worker instead."""
     paths = StorePaths.default()
     me = conductors.conductor()
+    if (missing := skills.grant_missing(me.agent)) is not None:
+        raise NeedsSetup(missing)  # before anything is claimed
     if ticket_id is None:
         ticket_id = _first(paths, project)
     slug, _ = records.locate_ticket(paths, ticket_id, project)

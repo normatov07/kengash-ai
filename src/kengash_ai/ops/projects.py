@@ -257,6 +257,11 @@ def doctor(
         notice = providers.trust_notice(paths, slug, entry.path) if entry.path.is_dir() else None
         if notice is not None:
             problems.append(Problem(notice, slug, warning=True))
+    solo_or_lead = any(
+        settings.load(paths, slug).mode in ("solo", "lead") for slug in registry.projects
+    )
+    if solo_or_lead and (missing := skills.grant_missing("claude")):
+        problems.append(Problem(missing, warning=True))
     copies: dict[Path, list[str]] = {}
     for copy in skills.ignored_copies(paths):
         copies.setdefault(copy.parent, []).append(copy.name)

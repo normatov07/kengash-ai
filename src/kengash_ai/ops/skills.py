@@ -391,6 +391,82 @@ def install_hooks(settings_path: Path, cli_name: str = CLI) -> str:
     return f"chat capture: added {' and '.join(HOOK_EVENTS)} hooks to {settings_path}"
 
 
+GRANT_ALLOW = "Bash(kengash:*)"
+GRANT_MISSING = (
+    "Claude Code cannot edit kengash worktrees without asking; run: kengash skills install --global"
+)
+
+
+def _codex_config(root: Path) -> Path:
+    return root / ".codex" / "config.toml"
+
+
+def _worktrees() -> Path:
+    return StorePaths.default().worktrees
+
+
+def install_grant(settings_path: Path, worktrees: Path) -> str:
+    """Let Claude Code edit kengash worktrees (SP23 spec §6.3): add the folder to
+    `permissions.additionalDirectories` and `Bash(kengash:*)` to `permissions.allow`; a note,
+    or "" when both were there. An unreadable file is left alone."""
+    unread = f"{settings_path} could not be read, so the worktrees folder is not granted"
+    try:
+        text = settings_path.read_text(encoding="utf-8") if settings_path.exists() else "{}"
+        data = json.loads(text)
+    except (OSError, ValueError):
+        return unread
+    if not isinstance(data, dict) or not isinstance(data.get("permissions", {}), dict):
+        return unread
+    permissions = data.setdefault("permissions", {})
+    wanted = {"additionalDirectories": str(worktrees), "allow": GRANT_ALLOW}
+    if not all(isinstance(permissions.get(key, []), list) for key in wanted):
+        return unread
+    added = False
+    for key, value in wanted.items():
+        entries = permissions.setdefault(key, [])
+        if value not in entries:
+            entries.append(value)
+            added = True
+    if not added:
+        return ""
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(settings_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return f"worktrees: granted {worktrees} and {GRANT_ALLOW} in {settings_path}"
+
+
+def codex_grant(config_path: Path, worktrees: Path) -> str:
+    """Let Codex write in kengash worktrees: append a `[sandbox_workspace_write]` table to an
+    existing `config.toml`; when the table is there, the line to add by hand; "" with no file."""
+    try:
+        text = config_path.read_text(encoding="utf-8") if config_path.is_file() else None
+    except OSError:
+        return ""
+    if text is None:
+        return ""
+    line = f'writable_roots = ["{worktrees}"]'
+    if re.search(r"^\s*\[sandbox_workspace_write\]", text, re.MULTILINE):
+        if str(worktrees) in text:
+            return ""
+        return f"add to [sandbox_workspace_write] in {config_path}: {line}"
+    joiner = "" if not text or text.endswith("\n") else "\n"
+    atomic_write(config_path, f"{text}{joiner}\n[sandbox_workspace_write]\n{line}\n")
+    return f"worktrees: granted {worktrees} to Codex in {config_path}"
+
+
+def grant_missing(agent: str, *, home: Path | None = None) -> str | None:
+    """The warning when `agent` cannot edit kengash worktrees unasked: only Claude Code, whose
+    user settings must list the folder; None otherwise."""
+    if agent != "claude":
+        return None
+    path = (home or home_folder()) / ".claude" / "settings.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        listed = data["permissions"]["additionalDirectories"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return GRANT_MISSING
+    return None if isinstance(listed, list) and str(_worktrees()) in listed else GRANT_MISSING
+
+
 def plugin_manifest() -> dict[str, object]:
     """The `kengash` plugin's manifest, for Claude Code and Antigravity alike."""
     return {
@@ -436,12 +512,18 @@ def install(
     notes: dict[Path, str] = {}
     for agent in chosen:
         folder = root / dirs[agent]
+        if agent == "codex" and home and (note := codex_grant(_codex_config(root), _worktrees())):
+            result.notes.append(note)
         if agent == "claude":
             _clean(result, agent, folder, ())  # our skills live in the plugin folder now
             if not home:
                 result.notes.append(TRUST_NOTE)
             elif note := install_hooks(root / ".claude" / "settings.json", cli_name):
                 result.notes.append(note)  # chat capture is per user, never per repo
+            if home:
+                grant = install_grant(root / ".claude" / "settings.json", _worktrees())
+                if grant:
+                    result.notes.append(grant)
             plugin = folder / PLUGIN
             _write_manifest(plugin / ".claude-plugin" / "plugin.json")
             _clean(result, agent, plugin / "skills", names)

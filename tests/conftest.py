@@ -55,6 +55,8 @@ def _hermetic_store(
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setattr(skills, "home_folder", lambda: home)
     monkeypatch.setattr(harvest, "_start", lambda paths: None)  # no test starts a real job
+    # the folder grant (SP23) is not a test's business unless it asks: test_sp23_grant.py
+    monkeypatch.setattr(skills, "grant_missing", lambda agent, *, home=None: None)
 
 
 @pytest.fixture
