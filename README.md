@@ -39,6 +39,10 @@ The skills install as the `kengash` plugin: in Claude Code and Antigravity you t
 
 `uv tool upgrade kengash-ai`, then `kengash skills install --agent … --global --yes` again: the role and loop skills were rewritten. Run `kengash doctor --fix`: it moves `loop_ask_at_cap` to `loop_at_cap`, raises the skill caps to 150 lines and 1,200 words, and drops the plan steps from `simple` and `standard` workflows, whose implementer now plans and builds in one session (`critical` keeps its planner). Claude editing steps run in Claude Code's auto mode, which needs Claude Code 2.1.283 or newer; `providers.claude.permission: allowlist` keeps the old fixed list. `kengash doctor` now names models your CLIs no longer take: pick new ones on the Agents page.
 
+### Upgrading to 0.9.0
+
+0.8.0 never reached PyPI, so from 0.7.0 do the 0.7.0 steps above too. Then `uv tool upgrade kengash-ai` and `kengash skills install --agent … --global --yes`: the loop and role skills changed, and it adds the folder grant that in-session work needs (the worktrees folder, edits inside it, and the session's own kengash commands; every other kengash command still asks). A plain `next`, `wait` or `status` inside a project folder now covers only that project; add `--all` for every project. New projects default to `solo`; `kengash settings set mode team` keeps background workers. See [Run modes](#run-modes).
+
 ### Upgrading from 0.6.0
 
 `uv tool upgrade kengash-ai`, then `kengash skills install --agent … --global --yes` again. `--yes` replaces skills that differ, so it overwrites any hand edits to them. This adds the chat-capture hooks on Claude Code. `plan save` now needs a `## Lasting decisions` section, and `ticket add` needs `needs` on a dependency and `provides` on a ticket others depend on. Run `kengash doctor --fix` for the new token cap.
