@@ -252,14 +252,31 @@ def test_run_probe_ablates_by_sending_the_skill_without_the_rule(
     assert all("--resume" not in c["argv"] for c in fake_clis.calls("claude"))
 
 
+def _queue(fake_clis: FakeClis, *replies: str) -> None:
+    for reply in replies:
+        if reply == "limit":
+            fake_clis.queue("claude", fixture="claude/usage_limit.json", exit=1)
+        else:
+            fake_clis.queue("claude", stdout=fake_clis.claude_output(_REVIEW))
+
+
 def test_an_errored_sample_is_retried_once_then_invalid(
     fake_clis: FakeClis, tmp_path: Path, make_ticket: Callable[..., Doc[Ticket]]
 ) -> None:
-    for _ in range(2):
-        fake_clis.queue("claude", fixture="claude/usage_limit.json", exit=1)
+    _queue(fake_clis, "limit", "limit", "ok", "ok")
     result = _run(_runner_probe(), tmp_path, make_ticket)
+    # sample 1: error, retry, error -> invalid (2 calls); sample 2: one call
+    assert len(fake_clis.calls("claude")) == 3
     assert result.verdict == "error" and "rate_limit" in result.detail
-    assert len(fake_clis.calls("claude")) >= 2
+
+
+def test_an_error_followed_by_a_success_counts_as_valid(
+    fake_clis: FakeClis, tmp_path: Path, make_ticket: Callable[..., Doc[Ticket]]
+) -> None:
+    _queue(fake_clis, "limit", "ok", "ok")
+    result = _run(_runner_probe(), tmp_path, make_ticket)
+    assert len(fake_clis.calls("claude")) == 3
+    assert (result.verdict, result.passes_with) == ("pass", 2)
 
 
 def test_a_review_probe_sees_the_change_as_a_kg_commit(
