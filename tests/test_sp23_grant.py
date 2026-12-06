@@ -36,6 +36,8 @@ SESSION = [
     "Bash(kengash doctor:*)",
     "Bash(kengash context:*)",
     "Bash(kengash logs:*)",
+    "Bash(kengash ticket list:*)",
+    "Bash(kengash ticket show:*)",
     "Bash(kengash --version)",
 ]
 MISSING = (
@@ -73,26 +75,38 @@ def test_grant_adds_folder_session_commands_and_worktree_edits_once(tmp_path: Pa
     assert _read(target)["permissions"] == permissions
 
 
-def test_grant_replaces_the_broad_rule_and_keeps_the_users_rules_in_order(
+def test_grant_keeps_the_users_broad_rule_and_says_what_it_allows(
     tmp_path: Path,
 ) -> None:
+    # no released build wrote `Bash(kengash:*)`: one in the file is the user's own, so it stays
     target, worktrees = tmp_path / "settings.json", tmp_path / "wt"
     mine = ["Bash(ls:*)", BROAD, "Bash(kengash approve:*)", "Read(~/notes/**)", "Bash(kengash *)"]
     _granted(target, worktrees, allow=mine)
     note = skills.install_grant(target, worktrees)
-    assert f"removed {BROAD}" in note and "other rules" in note
-    kept = ["Bash(ls:*)", "Bash(kengash approve:*)", "Read(~/notes/**)", "Bash(kengash *)"]
+    assert "removed" not in note
+    assert f"{BROAD} in {target} still lets every kengash command run unasked" in note
     assert _read(target)["permissions"] == {
         "additionalDirectories": [str(worktrees)],
-        "allow": [*kept, *SESSION, _edit(worktrees)],
+        "allow": [*mine, *SESSION, _edit(worktrees)],
     }
     assert skills.install_grant(target, worktrees) == ""  # a second run changes nothing
-    # once the session rules are there, a broad rule the user adds back is theirs to keep
-    data = _read(target)
-    data["permissions"]["allow"].append(BROAD)  # type: ignore[index]
-    target.write_text(json.dumps(data), encoding="utf-8")
-    assert skills.install_grant(target, worktrees) == ""
-    assert BROAD in _read(target)["permissions"]["allow"]  # type: ignore[index]
+
+
+# the verbs the loop skill shows that must still ask the user (the user's ruling, SP23 I1)
+ASKS = {("approve",), ("merge",), ("memory", "add"), ("init",)}
+
+
+def test_every_command_the_loop_skill_runs_is_granted_or_asks_on_purpose() -> None:
+    granted = {tuple(verb.split()) for verb in skills.SESSION_VERBS}
+    root = Path(__file__).parent.parent / "skills" / "loop"
+    unlisted: set[tuple[str, ...]] = set()
+    for page in sorted(root.rglob("*.md")):
+        for words in skills.mentions(page.read_text(encoding="utf-8")):
+            if not words:
+                continue  # `kengash --version` and the like: no command word
+            if not any(tuple(words[: len(g)]) == g for g in granted | ASKS):
+                unlisted.add(tuple(words))
+    assert unlisted == set(), f"neither granted nor asking on purpose: {sorted(unlisted)}"
 
 
 def test_the_grant_is_missing_without_its_edit_rule_or_take_rule(
@@ -392,12 +406,11 @@ def test_eval_conductor_edits_only_worktrees_and_reply_folder(
         model=None,
         session=None,
         worktrees=store / "worktrees",
-        reply_dir=tmp_path / "reply",
         store=store,
     )
     allowed = argv[argv.index("--allowedTools") + 1 : argv.index("--disallowedTools")]
     # the worktrees' edits come from the user's grant in settings.local.json, as for a user
-    assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{tmp_path / 'reply'}/**)"]
+    assert [a for a in allowed if a.startswith("Edit(")] == []
     repo = tmp_path / "scratch"
     (repo / ".git" / "info").mkdir(parents=True)
     evals.grant_sandbox(repo, store_paths)

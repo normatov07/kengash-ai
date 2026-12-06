@@ -478,6 +478,11 @@ def _stdin(what: str) -> str:
     return sys.stdin.read()
 
 
+def _piped() -> str | None:
+    """Text piped on stdin, or None from an interactive terminal (never waited on)."""
+    return None if sys.stdin.isatty() else sys.stdin.read()
+
+
 def _emit(result: Any, as_json: bool, line: str) -> None:
     if as_json:
         _emit_json(result)
@@ -1040,10 +1045,10 @@ def take(
 
 @app.command("done")
 def done(ticket_id: TicketId, claim: Claim, project: Only = None, as_json: AsJson = False) -> None:
-    """Hand a taken step's JSON reply (stdin) back; checks, commit and the next step run in
-    a detached job."""
+    """Hand a taken step's JSON reply back (the worktree's .kengash/reply.json, else stdin);
+    checks, commit and the next step run in a detached job."""
     with _errors():
-        result = session.done(ticket_id, claim=claim, reply=_stdin("reply"), project=project)
+        result = session.done(ticket_id, claim=claim, stdin=_piped, project=project)
     if as_json:
         _emit_json(result)
     else:

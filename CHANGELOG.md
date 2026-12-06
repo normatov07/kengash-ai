@@ -10,7 +10,11 @@ All notable changes to this project are written here. The format follows [Keep a
 - `kengash take [ID] [--claim KEY] [--take-over]` claims a solo or lead ticket's step for your session and prints its brief; `kengash done ID --claim KEY` hands the JSON reply back and a detached job runs the checks and the commit; `kengash release ID --claim KEY` gives it back. Session holds live in the runtime folder, and `wait`, `ps` and `status` show waiting sessions. `kengash skills show --role` prints a role skill.
 - A review thread per ticket: findings with ids `F<n>` and a `why`, implementers' fixed or disputed replies, reviewers' verdicts per finding, comments and rulings, kept after the ticket merges. `kengash thread ID [--open]` reads it and `kengash comment ID "<text>"` writes to it. A dispute stops the ticket until you rule: `approve --note` or `approve --drop`. The UI's Ticket screen has a Thread tab with a composer, a dispute chip, a "Rule on the dispute" button and Drop per finding.
 - The loop skill runs solo and lead tickets (`references/solo.md`, `references/lead.md`), the role skills answer the thread, and `evals/loop/solo.yaml` and `lead.yaml` cover them.
-- `kengash skills install --global` adds the worktrees folder to Claude Code's `permissions.additionalDirectories`, and to `permissions.allow` the session's own commands (`Bash(kengash take:*)`, `done`, `release`, `next`, `wait`, `status`, `ps`, `thread`, `comment`, `run`, `loop`, `skills show`, `doctor`, `context`, `logs`, `--version`) and `Edit(//<worktrees>/**)` (and a Codex `writable_roots` entry when Codex is selected), so in-session work runs without prompts; edits are pre-approved inside `~/.kengash/worktrees` only, and every other kengash command still asks. `take` refuses a Claude session without the grant; a grant in the project's own Claude settings also counts.
+- `kengash skills install --global` adds the worktrees folder to Claude Code's `permissions.additionalDirectories`, and to `permissions.allow` the session's own commands (`Bash(kengash take:*)`, `done`, `release`, `next`, `wait`, `status`, `ps`, `thread`, `comment`, `run`, `loop`, `skills show`, `doctor`, `context`, `logs`, the read-only `ticket list` and `ticket show`, `--version`) and `Edit(//<worktrees>/**)` (and a Codex `writable_roots` entry when Codex is selected), so in-session work runs without prompts; edits are pre-approved inside `~/.kengash/worktrees` only, and every other kengash command still asks. `take` refuses a Claude session without the grant; a grant in the project's own Claude settings also counts.
+
+### Fixed
+
+- `kengash done ID --claim KEY` reads the reply from `.kengash/reply.json` in the ticket's worktree (the brief names it; `take` keeps `/.kengash` in the repo's `info/exclude`) instead of a `< reply.json` redirect, which a `Bash(kengash done:*)` grant does not cover. Piped stdin still works.
 
 ### Changed
 
@@ -22,7 +26,7 @@ All notable changes to this project are written here. The format follows [Keep a
 
 - A plain `next`, `wait` or `status` inside a project folder now covers only that project. Add `--all` (or run it outside any project) for the old, every-project view.
 - New projects default to `solo`, so a loop leaves solo tickets for a session to `take` instead of starting workers. Projects registered before this release have no mode and read as `team`, as before; `kengash settings set mode team` keeps workers for a new one.
-- Run `kengash skills install --global` once to add the folder grant and the session rules. If an earlier build of this release added `Bash(kengash:*)`, that run replaces it with the session rules and says so; your other rules stay as they were. Until then `doctor` and `take` report the grant as missing.
+- Run `kengash skills install --global` once to add the folder grant and the session rules. It never removes a rule of yours: if you allow `Bash(kengash:*)`, it says so, since that rule still lets every kengash command run unasked. Until then `doctor` and `take` report the grant as missing.
 
 ## [0.8.0] - 2026-12-04
 
