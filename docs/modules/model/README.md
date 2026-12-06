@@ -70,3 +70,4 @@ Pydantic schemas and error types that every other unit shares. No I/O and no imp
 - 2026-12-04: run modes, review-thread entries, verdicts and replies, session holds, lease projects (SP23).
 - 2026-12-05: a failing `ReviewOutput` may name no new finding when one of its verdicts is `not_addressed` (SP23).
 - 2026-12-05: `TicketState.session_turns`, `WorkerRecord.job` `done` (SP23).
+- 2026-12-06: `Expect.journal` and `absent` take `JournalMatch` items: an event type, or `{type: …, <field>: <value>}` (a match without `type` is refused) (SP23 final review I7).

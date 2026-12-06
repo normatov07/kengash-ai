@@ -76,3 +76,4 @@ Typer command surface for `kengash` (0.1.0's `harness` and `hrn` warned through 
 - 2026-12-05: `take` with no ID prints its scope first and sets `scope` on `--json`; `take ID --claim KEY` takes a held ticket again (SP23 review).
 - 2026-12-06: `wait` prints `<id> session loop n/max: <reason>; take it: kengash take <id>` and one `needs_approval` line per dispute; `ps` adds `<id> <project> <step> session <agent> pid <pid> since <hh:mm>` per live hold; `status` lists `- <id> session: <title> (<project>)` (SP23).
 - 2026-12-06: `wait`, `next` and a bare `take` print the scope the command covered, which for a conductor holding a loop lease is the lease's (SP23 final review I3).
+- 2026-12-06: `run` prints `<id> mode: team (was <mode>; workers run all its steps now)` after the started line of a solo or lead ticket it hands to workers (SP23 final review I5).

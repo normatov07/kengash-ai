@@ -8,7 +8,15 @@ from datetime import datetime
 from typing import Literal
 
 from kengash_ai import settings
-from kengash_ai.model import Event, ReviewOutput, ThreadEntry, UserError, WorkOutput, utc_now
+from kengash_ai.model import (
+    Event,
+    ReviewOutput,
+    ThreadEntry,
+    Ticket,
+    UserError,
+    WorkOutput,
+    utc_now,
+)
 from kengash_ai.ops import records
 from kengash_ai.store import documents, threads
 from kengash_ai.store.locks import locked
@@ -329,6 +337,22 @@ def add(paths: StorePaths, slug: str, ticket_id: str, entries: list[ThreadEntry]
             for e in entries
         ]
         threads.append(paths.project(slug).thread(ticket_id), kept)
+
+
+def event(paths: StorePaths, slug: str, ticket: Ticket, status: str, text: str, *, by: str) -> None:
+    """Append an `event` entry (spec §6.7: escalated, parked, taken or handed back) with its
+    reason, at the ticket's loop and step; the caller holds the project lock."""
+    entry = _entry(
+        load(paths, slug, ticket.id),
+        utc_now(),
+        kind="event",
+        by=by,
+        loop=ticket.loop,
+        step=ticket.step or "",
+        status=status,
+        text=text,
+    )
+    add(paths, slug, ticket.id, [entry])
 
 
 def comment(

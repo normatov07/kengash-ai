@@ -1,6 +1,9 @@
 """Skill eval scenarios, `evals/<skill>/<scenario>.yaml` (SP4 spec decision 11)."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+# an event type, or a type with fields its event must carry: `{type: step.end, by: session}`
+JournalMatch = str | dict[str, str | int | bool]
 
 
 class _Eval(BaseModel):
@@ -24,8 +27,8 @@ class RecordsExpect(_Eval):
 
 
 class Expect(_Eval):
-    journal: list[str] = Field(default_factory=list)  # event types that must appear
-    absent: list[str] = Field(default_factory=list)  # event types that must not
+    journal: list[JournalMatch] = Field(default_factory=list)  # events that must appear
+    absent: list[JournalMatch] = Field(default_factory=list)  # events that must not
     plans: RecordsExpect | None = None
     tickets: RecordsExpect | None = None
     memory: list[str] = Field(default_factory=list)  # text MEMORY.md must hold
@@ -33,6 +36,14 @@ class Expect(_Eval):
     reply: list[str] = Field(default_factory=list)  # text the last reply must hold
     clean: bool = False  # the conductor leaves the repo's files alone
     ui: bool = False  # the sandbox store's UI server is running at the end
+
+    @field_validator("journal", "absent")
+    @classmethod
+    def _typed(cls, matches: list[JournalMatch]) -> list[JournalMatch]:
+        for match in matches:
+            if isinstance(match, dict) and not isinstance(match.get("type"), str):
+                raise ValueError(f"a journal field match needs a type: {match}")
+        return matches
 
 
 class EvalScenario(_Eval):

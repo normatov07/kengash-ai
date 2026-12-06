@@ -22,7 +22,7 @@ from kengash_ai.model import (
     UserError,
     utc_now,
 )
-from kengash_ai.ops import calls, checks, lifecycle, prompts, records, slots, tickets
+from kengash_ai.ops import calls, checks, lifecycle, prompts, records, slots, thread, tickets
 from kengash_ai.store import documents, runtime
 from kengash_ai.store.locks import locked
 from kengash_ai.store.paths import StorePaths
@@ -377,6 +377,9 @@ def _send_back(
             f"({ticket.loop}/{ticket.loop_max})"
         )
         event = lifecycle.status_event(slug, ticket, before, message, by=by)
+    if event.type in ("ticket.escalated", PARKED_EVENT):  # the thread's `event` entry (SP23)
+        status = "escalated" if event.type == "ticket.escalated" else "parked"
+        thread.event(paths, slug, ticket, status, message, by=by)
     ticket.updated = utc_now()
     documents.save_ticket(paths.project(slug), doc)
     runtime.save_ticket_state(paths, ticket.id, state)

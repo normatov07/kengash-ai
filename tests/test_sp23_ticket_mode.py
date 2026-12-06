@@ -1,6 +1,7 @@
 """Tickets keep the mode they were claimed in; workers hand solo and lead read and edit steps
 to a session, and the relay leaves them there (SP23 spec §6.1, §6.4, §6.5, §6.10)."""
 
+import json
 import os
 import subprocess
 from collections.abc import Callable
@@ -502,3 +503,77 @@ def test_approve_out_of_park_records_the_project_mode(
     controls.approve_ticket(TICKET, loops=2, tokens=None, project=None, by="user")
     meta = engine.ticket().meta
     assert (meta.mode, meta.loop_max, spawned) == (mode, 8, [TICKET])  # its re-claim
+
+
+# --- final review I5: `run` says when it hands a solo or lead ticket to workers ---
+
+
+def test_kengash_run_says_it_makes_a_solo_ticket_team(
+    inside_registered_repo: Path, store_paths: StorePaths, make_ticket: Make, spawned: list[str]
+) -> None:
+    _mode(store_paths, "solo")
+    _save(store_paths, _simple(make_ticket, touches=["a"]))
+    _save(store_paths, _simple(make_ticket, "a91b3d07", touches=["b"], mode="team"))
+    result = runner.invoke(app, ["run", TICKET, "a91b3d07"])
+    assert result.exit_code == 0, result.output
+    lines = result.stdout.splitlines()
+    assert f"{TICKET} mode: team (was solo; workers run all its steps now)" in lines
+    assert not any(line.startswith("a91b3d07 mode:") for line in lines)  # team already
+    assert spawned == [TICKET, "a91b3d07"]
+
+
+def test_the_loop_skill_retries_solo_and_lead_tickets_with_take() -> None:
+    events = (Path(__file__).parents[1] / "skills/loop/references/events.md").read_text(
+        encoding="utf-8"
+    )
+    rows = {line.split("|")[1].strip(): line for line in events.splitlines() if line[:3] == "| `"}
+    for status in ("`stalled`", "`failed`"):
+        row = rows[status]
+        assert "kengash take <id>" in row and "--claim <key>" in row, status
+        assert "kengash run <id>" in row and "team" in row, status
+
+
+# --- final review I6: escalations and parks are `event` entries of the thread ---
+
+
+def _events(paths: StorePaths) -> list[dict[str, Any]]:
+    """The thread's event entries, as `kengash thread <id> --json` prints them."""
+    shown = runner.invoke(app, ["thread", TICKET, "--json"])
+    assert shown.exit_code == 0, shown.output
+    return [e for e in json.loads(shown.stdout)["entries"] if e["kind"] == "event"]
+
+
+def test_the_thread_records_an_escalation(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths
+) -> None:
+    _mode(store_paths, "solo")
+    _implementer(store_paths, escalate=["claude/opus"])
+    _at_review(engine, loop_max=1)
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))  # fails at the cap
+    _escalation_round(engine, fake_clis)
+    [escalated] = _events(store_paths)
+    assert (escalated["status"], escalated["by"], escalated["step"]) == (
+        "escalated",
+        "kengash",
+        "implement",
+    )
+    said = "review_code failed again; implement runs in a fresh session, loop 2 of "
+    assert escalated["text"].startswith(said)
+    lines = runner.invoke(app, ["thread", TICKET]).stdout.splitlines()
+    assert any("kengash event escalated: review_code failed" in line for line in lines)
+
+
+def test_the_thread_records_a_park(engine: Engine, store_paths: StorePaths) -> None:
+    runtime.set_park(store_paths, TICKET, on=True)  # `kengash park` while a worker runs it
+    assert steps.run_job(TICKET).status == PARKED
+    [parked] = _events(store_paths)
+    assert (parked["status"], parked["by"], parked["text"]) == (
+        "parked",
+        "kengash",
+        "parked on request",
+    )
+    _requeue(store_paths)
+    tickets.move_ticket(TICKET, PARKED, "later", project=SLUG, by="user")
+    assert [(e["status"], e["by"], e["text"]) for e in _events(store_paths)][1:] == [
+        ("parked", "user", "later")
+    ]

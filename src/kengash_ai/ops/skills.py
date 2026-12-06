@@ -446,7 +446,8 @@ def codex_grant(config_path: Path, worktrees: Path) -> str:
         parsed = tomllib.loads(text)
     except (OSError, ValueError):  # UnicodeDecodeError and TOMLDecodeError are ValueErrors
         return f"{config_path} could not be read, so Codex is not granted the worktrees folder"
-    line = f"writable_roots = [{json.dumps(str(worktrees))}]"
+    # kept as UTF-8: TOML has no surrogate escapes for a character outside the BMP
+    line = f"writable_roots = [{json.dumps(str(worktrees), ensure_ascii=False)}]"
     if "sandbox_workspace_write" in parsed:
         table = parsed["sandbox_workspace_write"]
         roots = table.get("writable_roots") if isinstance(table, dict) else None
@@ -459,12 +460,12 @@ def codex_grant(config_path: Path, worktrees: Path) -> str:
 
 
 def _normal(path: str) -> Path:
-    """A listed folder as a comparable path: `~` expanded, links followed when it exists."""
-    expanded = Path(path).expanduser()
+    """A listed folder as a comparable path: `~` expanded, links followed when it exists; one
+    naming an unknown user's home (`~nobody/x`) is compared as written."""
     try:
-        return expanded.resolve()
+        return Path(path).expanduser().resolve()
     except (OSError, RuntimeError):
-        return expanded
+        return Path(path)
 
 
 def grant_missing(

@@ -23,7 +23,15 @@ from kengash_ai.adapters import stream
 from kengash_ai.adapters.base import positional
 from kengash_ai.adapters.env import worker_env
 from kengash_ai.adapters.process import run_process
-from kengash_ai.model import EvalScenario, Expect, NeedsSetup, RecordsExpect, UserError
+from kengash_ai.model import (
+    EvalScenario,
+    Event,
+    Expect,
+    JournalMatch,
+    NeedsSetup,
+    RecordsExpect,
+    UserError,
+)
 from kengash_ai.ops import agents, lifecycle, records, skills
 from kengash_ai.store import runtime
 from kengash_ai.store.paths import StorePaths
@@ -92,6 +100,35 @@ def scenarios(root: Path, skill: str | None) -> list[tuple[str, Path]]:
     if not found:
         raise UserError(f"no eval scenarios for {skill or 'any skill'} in {root}")
     return [(f"{path.parent.name}/{path.stem}", path) for path in found]
+
+
+def _fields(event: Event) -> dict[str, str]:
+    """An event's fields as text, its extra fields included, for a journal match."""
+    return {key: _text(value) for key, value in event.model_dump(mode="json").items()}
+
+
+def _text(value: object) -> str:
+    return json.dumps(value) if isinstance(value, bool) or value is None else str(value)
+
+
+def _wanted(match: JournalMatch, values: Mapping[str, str]) -> dict[str, str]:
+    """A journal expectation as the fields an event must carry: an event type alone, or a
+    type with fields (each `{name}` filled)."""
+    if isinstance(match, str):
+        return {"type": match}
+    return {key: fill(_text(value), values) for key, value in match.items()}
+
+
+def _matches(event: dict[str, str], match: JournalMatch, values: Mapping[str, str]) -> bool:
+    return all(event.get(key) == value for key, value in _wanted(match, values).items())
+
+
+def _said(match: JournalMatch, values: Mapping[str, str]) -> str:
+    """`step.end`, or `step.end with by: session, loop: 2`."""
+    wanted = _wanted(match, values)
+    kind = wanted.pop("type")
+    rest = ", ".join(f"{key}: {value}" for key, value in wanted.items())
+    return f"{kind} with {rest}" if rest else kind
 
 
 def fill(text: str, values: Mapping[str, str]) -> str:
@@ -357,13 +394,13 @@ def check(
     expect: Expect, paths: StorePaths, slug: str, values: Mapping[str, str], reply: str
 ) -> str | None:
     """The first expectation the store, the journal or the reply misses, or None."""
-    types = {event.type for event in journal.read(paths)} if paths.journal.is_dir() else set()
-    for kind in expect.journal:
-        if kind not in types:
-            return f"journal has no {kind}"
-    for kind in expect.absent:
-        if kind in types:
-            return f"journal has {kind}"
+    events = [_fields(event) for event in journal.read(paths)] if paths.journal.is_dir() else []
+    for match in expect.journal:
+        if not any(_matches(event, match, values) for event in events):
+            return f"journal has no {_said(match, values)}"
+    for match in expect.absent:
+        if any(_matches(event, match, values) for event in events):
+            return f"journal has {_said(match, values)}"
     plans = [
         doc.meta.model_dump(mode="json") for doc in records.project_plans(paths, slug).values()
     ]

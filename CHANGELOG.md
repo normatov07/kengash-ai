@@ -16,6 +16,7 @@ All notable changes to this project are written here. The format follows [Keep a
 
 - Scope from the folder: inside a registered project's folder or worktree, plain `kengash next`, `wait`, `status`, `ps`, `watch`, `stats` and `loop claim|status` cover only that project; anywhere else they cover every project. `-p PROJECT` and `--all`/`-A` override, and each prints a `scope:` first line.
 - Loop leases are per project: one conductor per project, and several conductors can each hold different projects.
+- A conductor that holds a loop keeps its whole scope: its `wait`, `next` and bare `take` cover the loop's projects even when run inside one project's worktree. `kengash run` on a solo or lead ticket says it is `team` now. The review thread records when a ticket escalates, is parked, is taken by a session or is handed back to one.
 
 ### Upgrading
 

@@ -195,7 +195,7 @@ def _claim(
         if lifecycle.mode_of(resolved, ticket) == "team":
             raise UserError(f"team ticket: use kengash run {ticket_id}")
         hold = runtime.load_hold(paths, ticket_id)
-        mine = hold is not None and claim is not None and secrets.compare_digest(claim, hold.key)
+        mine = hold is not None and claim is not None and same_key(claim, hold.key)
         if hold is not None and lifecycle.pid_alive(hold.pid) and not (mine or take_over):
             if claim is not None:
                 raise UserError(NOT_YOURS)
@@ -221,6 +221,12 @@ def _claim(
         if hold is not None:  # the step is a worker's: no session holds it
             runtime.drop_hold(paths, ticket_id)
     return _to_worker(slug, ticket_id)
+
+
+def same_key(given: str, key: str) -> bool:
+    """A claim key matches, in constant time; compared as UTF-8 bytes, so a non-ASCII key is
+    refused as not the holder's instead of raising."""
+    return secrets.compare_digest(given.encode(), key.encode())
 
 
 def _step_of(resolved: Settings, ticket: Ticket, state: TicketState) -> str:
@@ -298,6 +304,8 @@ def _claim_session(
     runtime.save_hold(paths, hold)
     documents.save_ticket(paths.project(slug), doc)
     runtime.save_ticket_state(paths, ticket.id, state)
+    took = f"{me.agent} pid {me.pid} took {step}"
+    thread.event(paths, slug, ticket, "taken", took, by=steps.by_of(pick))
     model = pick.model or "default"
     base = {"project": slug, "ticket": ticket.id, "step": step, "provider": provider}
     claimed = Event.model_validate({"type": "ticket.claimed", **base, "by": "session"})
@@ -438,7 +446,7 @@ def _own_hold(paths: StorePaths, ticket: Ticket, claim: str) -> SessionHold:
     hold = runtime.load_hold(paths, ticket.id)
     if (
         hold is None
-        or not secrets.compare_digest(hold.key, claim)
+        or not same_key(hold.key, claim)
         or hold.step != ticket.step
         or ticket.folder is not Folder.in_process
     ):
@@ -598,6 +606,7 @@ def _hand_back(
         ticket.status = lifecycle.SESSION
         ticket.updated = utc_now()
         documents.save_ticket(paths.project(job.slug), doc)
+        thread.event(paths, job.slug, ticket, "handed_back", reason, by="kengash")
         event = lifecycle.status_event(job.slug, ticket, before, reason)
         records.record(paths, f"kengash: {job.ticket_id} back to the session", event)
     return Done(job.ticket_id, lifecycle.SESSION, "fix", reason)

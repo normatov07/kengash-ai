@@ -1267,7 +1267,8 @@ class _Reviewed:
     disputed: str | None  # the gate reason when a finding was upheld after a second dispute
 
 
-def _by(pick: agents.Pick) -> str:
+def by_of(pick: agents.Pick) -> str:
+    """Who a thread entry is by: role, provider and model."""
     return f"{pick.role} {pick.provider}/{pick.model or 'default'}"
 
 
@@ -1283,7 +1284,7 @@ def _record_review(
     added = thread.record_review(
         entries,
         output,
-        by=_by(ran.pick),
+        by=by_of(ran.pick),
         loop=ran.loop,
         step=ready.step,
         block_on=ready.resolved.review.block_on,
@@ -1310,7 +1311,7 @@ def _record_work(job: Job, ran: Ran, step: str, doc: Doc[Ticket], output: WorkOu
     lock); `## Findings` then shows the replied findings' new state."""
     entries = thread.load(job.paths, job.slug, job.ticket_id)
     added = thread.record_work(
-        entries, output, by=_by(ran.pick), loop=ran.loop, step=step, now=utc_now()
+        entries, output, by=by_of(ran.pick), loop=ran.loop, step=step, now=utc_now()
     )
     thread.add(job.paths, job.slug, job.ticket_id, added)
     if any(e.kind == "reply" for e in added):
@@ -1379,6 +1380,7 @@ def _set_status(
         slots.drop_hold(paths, ticket.id)
     if status == workflow.PARKED:
         lifecycle.park(ticket)
+        thread.event(paths, slug, ticket, "parked", reason, by="kengash")
     if ticket.folder is Folder.done:
         ticket.step = None
     ticket.updated = utc_now()
@@ -1467,7 +1469,14 @@ def _step_end(job: Job, step: str, ran: Ran, verdict: str, fingerprints: tuple[s
 
 
 def _escalated(job: Job, ticket: Ticket, failed: str, target: str) -> Event:
-    """The one fresh retry a ticket gets at a cap or stall (SP22 spec §3.5)."""
+    """The one fresh retry a ticket gets at a cap or stall (SP22 spec §3.5): its event, and
+    an `event` entry in the thread, which the fresh session is sent to (caller holds the
+    project lock)."""
+    said = (
+        f"{failed} failed again; {target} runs in a fresh session, "
+        f"loop {ticket.loop} of {ticket.loop_max}"
+    )
+    thread.event(job.paths, job.slug, ticket, "escalated", said, by="kengash")
     return Event.model_validate(
         {
             "type": "ticket.escalated",

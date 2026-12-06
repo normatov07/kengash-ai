@@ -291,3 +291,29 @@ def test_eval_conductor_edits_only_worktrees_and_reply_folder(tmp_path: Path) ->
     ]
     denied = argv[argv.index("--disallowedTools") + 1 :]
     assert denied == [f"Edit(/{store / n}/**)" for n in ("journal", "projects", "registry.yaml")]
+
+
+# --- final review, cheap fixes: odd paths and keys never crash ---
+
+
+def test_codex_grant_writes_a_path_outside_the_bmp_as_valid_toml(tmp_path: Path) -> None:
+    config, worktrees = tmp_path / "config.toml", tmp_path / "wt-\U0001f600"
+    config.write_text("model = 'x'\n", encoding="utf-8")
+    skills.codex_grant(config, worktrees)
+    table = tomllib.loads(config.read_text(encoding="utf-8"))["sandbox_workspace_write"]
+    assert table["writable_roots"] == [str(worktrees)]
+    assert skills.codex_grant(config, worktrees) == ""
+
+
+def test_an_unknown_users_folder_is_compared_as_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert skills._normal("~nosuchuser-kg/x") == Path("~nosuchuser-kg/x")
+    home = tmp_path / "h"
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    target = home / ".claude" / "settings.json"
+    target.parent.mkdir(parents=True)
+    listed = {"additionalDirectories": ["~nosuchuser-kg/x"]}
+    target.write_text(json.dumps({"permissions": listed}), encoding="utf-8")
+    assert skills.grant_missing("claude") == MISSING

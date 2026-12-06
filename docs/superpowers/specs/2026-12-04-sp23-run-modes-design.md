@@ -53,7 +53,7 @@ Anti-goals (a failure even if it works): a settings change that alters a running
 ### 6.1 Modes and where they live
 
 - `mode: solo | lead | team` in SETTINGS.md, in the defaults and per project. The names are the user-facing names too: **Solo** (one session, one ticket at a time), **Lead** (one session leads, helpers work tickets in parallel), **Team** (a worker per step, many in parallel).
-- A ticket records its mode in its state when it is first claimed and keeps it until it merges or is parked. A ticket a worker runs with no mode was claimed before SP23 and records `team`; one approved out of a park records the scope's mode then (its re-claim). A change of `mode` affects only tickets not yet claimed; `status`, the board and the ticket page show each ticket's mode. `kengash run <id>` on a solo or lead ticket hands it to workers and records `team` for that ticket.
+- A ticket records its mode in its state when it is first claimed and keeps it until it merges or is parked. A ticket a worker runs with no mode was claimed before SP23 and records `team`; one approved out of a park records the scope's mode then (its re-claim). A change of `mode` affects only tickets not yet claimed; `status`, the board and the ticket page show each ticket's mode. `kengash run <id>` on a solo or lead ticket hands it to workers, records `team` for that ticket and prints `<id> mode: team (was <mode>; workers run all its steps now)`.
 - Projects registered before SP23 have no `mode`; they read as `team`, their behaviour today, and `doctor` says how to change it *(call)*. The seeded default for new projects is `solo` *(call; cheapest, matches the user's practice)*.
 - Who runs each step kind:
 

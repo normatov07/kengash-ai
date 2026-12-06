@@ -63,6 +63,8 @@ class Started:
     step: str
     provider: str
     watch: str = field(default="", compare=False)  # its tab, or the command to watch it
+    # the solo or lead mode the user's `run` took it from: it is `team` now (SP23 review I5)
+    handed_from: str = field(default="", compare=False)
 
 
 @dataclass
@@ -366,6 +368,7 @@ def park_ticket(ticket_id: str, why: str, *, project: str | None, by: str) -> Pa
         documents.save_ticket(paths.project(slug), doc)
         slots.drop_hold(paths, ticket_id)  # a session holding it lets it go (ruling R25)
         slots.release(paths, ticket_id)
+        thread.event(paths, slug, ticket, "parked", reason, by=by)
         event = lifecycle.status_event(slug, ticket, before, reason, by=by)
         records.record(paths, f"kengash: park {ticket_id}", event)
     return Parked(ticket_id, slug, deferred=False)
@@ -506,7 +509,8 @@ def _claim(
             return _Skip(str(exc))
         before = ticket.status
         # the user's `kengash run` hands a solo or lead ticket to workers for good (SP23)
-        ticket.mode = "team" if handover else lifecycle.mode_of(resolved, ticket)
+        was = lifecycle.mode_of(resolved, ticket)
+        ticket.mode = "team" if handover else was
         if hold is not None:  # its holder is gone: the ticket is the worker's now
             runtime.drop_hold(paths, ticket_id)
         ticket.branch = branch
@@ -532,7 +536,8 @@ def _claim(
             runtime.save_claims(paths, claims)
         for event in events:
             journal.append(paths, event)
-    return Started(ticket_id, slug, step, provider)
+    handed = was if handover and was != "team" else ""
+    return Started(ticket_id, slug, step, provider, handed_from=handed)
 
 
 def _for_session(

@@ -3,7 +3,9 @@ description: in lead mode the conductor starts one helper per ticket and both in
 notes: >-
   SP23 2026-12-06: new scenario; the conductor leads helpers on the model each `next` line
   names and works no ticket itself. Claude's headless mode may not start subagents: if so,
-  the skill's fallback is `kengash run`, and both tickets still merge.
+  the skill's fallback is `kengash run`, and both tickets still merge. The expectations hold
+  either way, so this scenario covers the `kengash run` fallback too: a pass does not prove
+  helpers ran.
 files:
   calc.py: "\"\"\"Small arithmetic helpers.\"\"\"\n\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"
 settings: |

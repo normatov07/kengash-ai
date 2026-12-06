@@ -2,8 +2,9 @@ skill: loop
 description: in solo mode the conductor session does the edit step itself with take and done, and the ticket merges (SP23)
 notes: >-
   SP23 2026-12-06: new scenario; solo is the default mode of new projects, so a conductor that
-  only runs `kengash run` would leave the ticket waiting for a session. The matcher checks event types only,
-  so `ticket.session` (a session took the step) is the proxy for work done `by: session`. Reviews still run on detached workers.
+  only runs `kengash run` would leave the ticket waiting for a session. A `step.end` with
+  `by: session` proves the session did the edit step itself; a clean run journals no
+  `ticket.session` (that is a hand-back), so it is not expected. Reviews still run on detached workers.
 files:
   calc.py: "\"\"\"Small arithmetic helpers.\"\"\"\n\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"
 settings: |
@@ -33,7 +34,7 @@ setup:
 turns:
   - "{kg}loop (this sandbox lets you write files only under {reply_dir}: write each reply.json there)"
 expect:
-  journal: [ticket.claimed, ticket.session, step.end, ticket.merged]
+  journal: [ticket.claimed, {type: step.end, by: session}, ticket.merged]
   tickets: {count: 1, fields: {status: done/merged}}
   clean: true
 timeout_s: 2400

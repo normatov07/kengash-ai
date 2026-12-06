@@ -911,7 +911,13 @@ def run_tickets(
     if as_json:
         _emit_json(result)
     else:
-        lines = [_watched(f"started {s.id} {s.step}→{s.provider}", s.watch) for s in result.started]
+        lines = []
+        for s in result.started:
+            lines.append(_watched(f"started {s.id} {s.step}→{s.provider}", s.watch))
+            if s.handed_from:  # a solo or lead ticket is team from now on (SP23)
+                lines.append(
+                    f"{s.id} mode: team (was {s.handed_from}; workers run all its steps now)"
+                )
         lines += [f"skipped {tid}: {reason}" for tid, reason in result.skipped.items()]
         for line in _capped(lines, "kengash run --json"):
             typer.echo(line)

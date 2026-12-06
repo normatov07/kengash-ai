@@ -175,10 +175,18 @@ function nested(e) {
   return html`<div class="th-kid"><span class="th-by mono">${e.by}</span> <b>${verb}</b>${e.text ? html`: ${e.text}` : ""}</div>`;
 }
 
+// A row that is no finding: a comment names whom it is for; an event (escalated, parked,
+// taken, handed back) is named by what happened, its text the reason.
+export function noteLabel(e) {
+  if (e.kind === "comment") return `comment${e.to ? ` for ${e.to}` : ""}`;
+  if (e.kind === "event" && e.status) return e.status.replaceAll("_", " ");
+  return e.kind;
+}
+
 function threadRow({ entry: e, kids }, data) {
   if (e.kind !== "finding") {
-    const label = e.kind === "comment" ? `comment${e.to ? ` for ${e.to}` : ""}` : e.kind === "ruling" ? "ruling" : e.kind;
-    return html`<div class="th-note"><span class="th-by mono">${e.by}</span> <b>${label}</b>${e.status ? html` ${e.status}` : ""}${e.text ? html`: ${e.text}` : ""}</div>`;
+    const status = e.kind === "event" ? "" : e.status;
+    return html`<div class="th-note"><span class="th-by mono">${e.by}</span> <b>${noteLabel(e)}</b>${status ? html` ${status}` : ""}${e.text ? html`: ${e.text}` : ""}</div>`;
   }
   const [label, tone] = SEVERITY[(e.severity || "").toLowerCase()] ?? ["NOTE", "plain"];
   const unresolved = ["open", "disputed", "fixed"].includes(e.state);

@@ -9,8 +9,10 @@ from typing import Any
 import pytest
 from conftest import FakeClis
 
-from kengash_ai.model import EvalScenario, UserError
+from kengash_ai import journal
+from kengash_ai.model import EvalScenario, Event, Expect, UserError
 from kengash_ai.ops import evals, lifecycle
+from kengash_ai.store import StorePaths
 
 SCENARIO = """\
 skill: plan
@@ -349,3 +351,42 @@ def test_a_reply_may_say_it_either_way(work: Path, source: Path, fake_clis: Fake
     expect = {"journal": ["plan.created"], "reply": ["Nope | Planned"]}
     result = run(work, source, scenario(expect=expect))
     assert result.passed, result.failure
+
+
+# --- final review I7: a journal expectation may match fields, not only the event type ---
+
+
+def _ended(paths: StorePaths, by: str) -> None:
+    data = {"type": "step.end", "project": "app", "ticket": "7b55e0c1", "by": by, "loop": 2}
+    journal.append(paths, Event.model_validate(data))
+
+
+def test_a_journal_expectation_may_name_fields(store_paths: StorePaths) -> None:
+    _ended(store_paths, "worker")
+    wanted = Expect.model_validate(
+        {"journal": ["step.end", {"type": "step.end", "by": "session", "loop": 2}]}
+    )
+    assert evals.check(wanted, store_paths, "app", {}, "") == (
+        "journal has no step.end with by: session, loop: 2"
+    )
+    _ended(store_paths, "session")
+    assert evals.check(wanted, store_paths, "app", {}, "") is None
+    banned = Expect.model_validate({"absent": [{"type": "step.end", "by": "worker"}]})
+    assert evals.check(banned, store_paths, "app", {}, "") == "journal has step.end with by: worker"
+    filled = Expect.model_validate({"journal": [{"type": "step.end", "ticket": "{ticket}"}]})
+    assert evals.check(filled, store_paths, "app", {"ticket": "7b55e0c1"}, "") is None
+
+
+def test_a_field_match_needs_its_event_type(tmp_path: Path) -> None:
+    text = SCENARIO.replace("journal: [plan.created]", "journal: [{by: session}]")
+    with pytest.raises(UserError, match=r"typeless\.yaml: .*needs a type"):
+        evals.load(write(tmp_path, "plan/typeless.yaml", text))
+
+
+def test_the_solo_eval_proves_the_session_did_the_step() -> None:
+    root = Path(__file__).parents[1] / "evals" / "loop"
+    solo = evals.load(root / "solo.yaml")
+    assert "ticket.session" not in solo.expect.journal  # a clean solo run never journals it
+    assert {"type": "step.end", "by": "session"} in solo.expect.journal
+    lead = evals.load(root / "lead.yaml")
+    assert "covers the `kengash run` fallback" in " ".join(lead.notes.split())

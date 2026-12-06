@@ -643,3 +643,37 @@ def test_a_failure_drops_the_session_hold(
     answer = client.post(f"/api/tickets/{TICKET}/run", json={}, headers={"X-Kengash": "1"})
     assert answer.status_code == 200, answer.text  # the UI's Run starts it
     assert answer.json()["started"][0]["id"] == TICKET
+
+
+# --- final review I6: takes and hand-backs are `event` entries of the thread ---
+
+
+def test_the_thread_records_takes_hand_backs_and_parks(
+    solo: Engine, store_paths: StorePaths, spawned: list[list[str]]
+) -> None:
+    _settings_with_checks(store_paths, turns=1)
+    taken = session.take(TICKET, project=None)
+    _submit(solo, taken)
+    back = session.complete(TICKET, project=None)  # the failing checks hand it back
+    _no_worker(store_paths)
+    controls.park_ticket(TICKET, "not now", project=None, by="user")
+    shown = runner.invoke(app, ["thread", TICKET, "--json"])
+    assert shown.exit_code == 0, shown.output
+    events = [e for e in json.loads(shown.stdout)["entries"] if e["kind"] == "event"]
+    assert [(e["status"], e["by"], e["step"], e["loop"]) for e in events] == [
+        ("taken", "implementer claude/sonnet", "implement", 1),
+        ("handed_back", "kengash", "implement", 1),
+        ("parked", "user", "implement", 1),
+    ]
+    assert events[0]["text"] == f"claude pid {os.getpid()} took implement"
+    assert (events[1]["text"], events[2]["text"]) == (back.detail, "not now")
+
+
+def test_a_wrong_non_ascii_claim_is_not_yours(
+    solo: Engine, store_paths: StorePaths, spawned: list[list[str]]
+) -> None:
+    taken = session.take(TICKET, project=None)
+    for verb in (["take", TICKET], ["done", TICKET], ["release", TICKET]):
+        refused = runner.invoke(app, [*verb, "--claim", "ключ"], input=json.dumps(WORK))
+        assert (refused.exit_code, refused.stderr) == (1, "not your claim\n"), verb
+    assert session.take(TICKET, project=None, claim=taken.key).key == taken.key

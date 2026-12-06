@@ -486,3 +486,28 @@ def test_the_ticket_screen_reads_both_findings_formats() -> None:
         "`make test` exit 1",
         "fix the test",
     )
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_ticket_screen_names_thread_events_by_what_happened() -> None:
+    ticket = (STATIC / "views" / "ticket.js").as_uri()
+    entries = [
+        {"kind": "event", "status": status, "by": "kengash", "text": "why"}
+        for status in ("escalated", "parked", "taken", "handed_back")
+    ]
+    entries.append({"kind": "comment", "to": "implement", "by": "user", "text": "hi"})
+    script = (
+        f"import {{ noteLabel }} from '{ticket}';"
+        f"console.log(JSON.stringify({json.dumps(entries)}.map(noteLabel)));"
+    )
+    assert NODE is not None
+    done = subprocess.run(
+        [NODE, "--input-type=module", "-e", script], capture_output=True, text=True, check=True
+    )
+    assert json.loads(done.stdout) == [
+        "escalated",
+        "parked",
+        "taken",
+        "handed back",
+        "comment for implement",
+    ]
