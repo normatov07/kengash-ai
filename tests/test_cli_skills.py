@@ -131,7 +131,10 @@ def test_cli_show_renders_for_the_named_agent() -> None:
 def test_cli_lint_coverage_prints_unprobed_rules(tmp_path: Path, store_paths: StorePaths) -> None:
     result = runner.invoke(app, ["skills", "lint", "--coverage", "--dir", str(tmp_path)])
     assert result.exit_code == 0, result.output
-    assert "implement: unprobed:" in result.stdout
+    assert (
+        "roles/implement: unprobed:" in result.stdout
+        and "\nplan: unprobed:" in "\n" + result.stdout
+    )
 
 
 def test_cli_lint_names_a_broken_probe(tmp_path: Path, store_paths: StorePaths) -> None:
@@ -139,7 +142,9 @@ def test_cli_lint_names_a_broken_probe(tmp_path: Path, store_paths: StorePaths) 
     folder.mkdir(parents=True)
     (folder / "t.md").write_text("t", encoding="utf-8")
     (folder / "p.yaml").write_text(
-        "skill: implement\nrule: zzz nothing\nstep: implement\nticket: t.md\n", encoding="utf-8"
+        "skill: roles/implement\nrule: zzz nothing\nstep: implement\nticket: t.md\n"
+        "expect: {contains: [x]}\n",
+        encoding="utf-8",
     )
     result = runner.invoke(app, ["skills", "lint", "--dir", str(tmp_path)])
     assert result.exit_code == 1

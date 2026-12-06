@@ -34,10 +34,10 @@ Each run gets its own store and scratch repo, installs the skills for its agent 
 
 ## Probes
 
-`evals/<skill>/probes/<name>.yaml` (a role skill: `evals/roles/<role>/probes/`) proves one rule of a skill (SP24). `rule` is a phrase that finds exactly one rule (`kengash skills lint` fails when it finds none or two); `kengash skills lint --coverage` lists the rules no probe covers.
+`evals/<skill>/probes/<name>.yaml` (a role skill: `evals/roles/<role>/probes/`) proves one rule of a skill (SP24). A role skill is addressed `roles/<role>` (in `skill:`, probe names and `--coverage`), an installed skill by its bare name, so the `plan` role and the `plan` skill stay apart; `skill:` must equal the folder's address. `rule` is a phrase that finds exactly one rule (`kengash skills lint` fails when it finds none or two); `kengash skills lint --coverage` lists the rules no probe covers.
 
 ```yaml
-skill: implement
+skill: roles/implement
 rule: "run the checks before you finish"   # a phrase inside one rule
 kind: role            # role: needs step and ticket; session: needs turn; contract: needs test
 step: implement
@@ -45,6 +45,8 @@ ticket: ticket.md     # a fixture ticket file beside the probe, in store format
 expect: {contains: [checks], absent: [skipped], fields: {status: ok}}
 reps: 5
 ```
+
+A role or session probe needs a non-empty `expect`.
 
 `kind: contract` is for a skill line that kengash's own code parses (a JSON field name, a handoff slot): `test: tests/test_x.py::test_y` names the unit test that proves it, lint checks the file holds `def test_y`, and the runner skips the probe.
 

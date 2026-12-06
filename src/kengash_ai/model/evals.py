@@ -98,4 +98,6 @@ class Probe(_Eval):
         missing = [name for name in need[self.kind] if not getattr(self, name)]
         if missing:
             raise ValueError(f"a {self.kind} probe needs {' and '.join(missing)}")
+        if self.kind != "contract" and not any(self.expect.model_dump().values()):
+            raise ValueError(f"a {self.kind} probe needs an expect")
         return self

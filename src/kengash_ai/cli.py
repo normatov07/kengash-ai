@@ -1844,13 +1844,9 @@ def _command_tree() -> set[str]:
 
 def _unprobed(root: Path) -> list[str]:
     """`<skill>: unprobed: <first line of rule>` for each rule no probe covers."""
-    installed = sorted(
-        path.parent.name
-        for path in skills.packaged().glob("*/SKILL.md")
-        if path.parent.name not in skills.ROLES  # `plan` is both: a role resolves first
-    )
+    installed = sorted(path.parent.name for path in skills.packaged().glob("*/SKILL.md"))
     lines: list[str] = []
-    for name in [*skills.ROLES, *installed]:
+    for name in [*(f"roles/{role}" for role in skills.ROLES), *installed]:
         text = probes.skill_body(probes.skill_path(name)).split("\n")
         lines += [
             f"{name}: unprobed: {text[r.start].strip()}" for r in probes.uncovered(root, name)

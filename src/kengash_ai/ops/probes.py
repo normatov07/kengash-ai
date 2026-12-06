@@ -21,25 +21,32 @@ def load_probe(path: Path) -> Probe:
         raise UserError(f"{path.name}: {records.describe(exc)}") from exc
 
 
+def _address(root: Path, path: Path) -> str:
+    """`roles/<role>` for a probe under `roles/<role>/probes/`, else `<skill>`."""
+    parts = path.relative_to(root).parts
+    return f"roles/{parts[1]}" if parts[0] == "roles" else parts[0]
+
+
 def probe_files(root: Path, skill: str | None) -> list[tuple[str, Path]]:
-    """`(<skill>/<stem>, path)` of one skill's probes, or every skill's and role's."""
-    found = [
-        (p.parent.parent.name, p)
-        for p in root.glob("*/probes/*.yaml")
-        if p.parent.parent.name != "roles"
-    ]
-    found += [(p.parent.parent.name, p) for p in root.glob("roles/*/probes/*.yaml")]
-    return sorted((f"{owner}/{p.stem}", p) for owner, p in found if skill is None or owner == skill)
+    """`(<address>/<stem>, path)` of one skill's probes, or every skill's and role's; a role
+    skill's address is `roles/<role>`."""
+    found = [p for p in root.glob("*/probes/*.yaml") if p.relative_to(root).parts[0] != "roles"]
+    found += root.glob("roles/*/probes/*.yaml")
+    return sorted(
+        (f"{_address(root, p)}/{p.stem}", p)
+        for p in found
+        if skill is None or _address(root, p) == skill
+    )
 
 
 def skill_path(skill: str) -> Path:
-    """A role's `SKILL.md` in the package, else an installed skill's."""
-    path = (
-        skills.roles_dir() / skill / "SKILL.md"
-        if skill in skills.ROLES
-        else skills.packaged() / skill / "SKILL.md"
-    )
-    if not path.is_file():
+    """`roles/<role>`: the package's role skill; a bare name: an installed skill."""
+    role = skill.removeprefix("roles/") if skill.startswith("roles/") else None
+    if role is not None:
+        path = skills.roles_dir() / role / "SKILL.md" if role in skills.ROLES else None
+    else:
+        path = skills.packaged() / skill / "SKILL.md"
+    if path is None or not path.is_file():
         raise UserError(f"no skill {skill}")
     return path
 
@@ -67,6 +74,8 @@ def lint_probes(root: Path) -> list[skills.Problem]:
     for _, path in probe_files(root, None):
         try:
             probe = load_probe(path)
+            if probe.skill != (address := _address(root, path)):
+                raise UserError(f"skill {probe.skill} is not its folder's address {address}")
             body = skill_body(skill_path(probe.skill))
             rules.find(body, probe.rule)
         except UserError as exc:

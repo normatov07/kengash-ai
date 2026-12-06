@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from kengash_ai.model import Probe
+from kengash_ai.model import Probe, UserError
 from kengash_ai.ops import probes, rules, skills
 
 
@@ -16,7 +16,7 @@ def _write(path: Path, text: str) -> Path:
 
 
 def _role_rules() -> tuple[str, list[rules.Rule]]:
-    body = probes.skill_body(probes.skill_path("implement"))
+    body = probes.skill_body(probes.skill_path("roles/implement"))
     return body, rules.rules(body)
 
 
@@ -29,7 +29,7 @@ def _probe(root: Path, name: str, rule: str, extra: str = "") -> Path:
     _write(folder / "t.md", "ticket")
     return _write(
         folder / f"{name}.yaml",
-        f"skill: implement\nrule: {rule!r}\nstep: implement\nticket: t.md\n"
+        f"skill: roles/implement\nrule: {rule!r}\nstep: implement\nticket: t.md\n"
         f"expect: {{contains: [x]}}\n{extra}",
     )
 
@@ -48,7 +48,7 @@ def test_a_probe_that_finds_its_rule_lints_clean(tmp_path: Path) -> None:
 
 def test_a_role_probe_needs_step_and_ticket() -> None:
     with pytest.raises(ValidationError, match="a role probe needs step and ticket"):
-        Probe(skill="implement", rule="x")
+        Probe(skill="roles/implement", rule="x")
     with pytest.raises(ValidationError, match="a session probe needs turn"):
         Probe(skill="plan", rule="x", kind="session")
 
@@ -71,7 +71,7 @@ def test_a_contract_probe_lints_its_test(tmp_path: Path) -> None:
     ):
         _write(
             folder / f"{name}.yaml",
-            f"skill: implement\nrule: {found[0].text!r}\nkind: contract\ntest: {node!r}\n",
+            f"skill: roles/implement\nrule: {found[0].text!r}\nkind: contract\ntest: {node!r}\n",
         )
     bad = {Path(p.path).stem for p in probes.lint_probes(tmp_path)}
     assert bad == {"nofn", "nofile"}
@@ -89,25 +89,25 @@ def test_probe_files_finds_role_and_installed_probes(tmp_path: Path) -> None:
     installed = _write(tmp_path / "plan" / "probes" / "b.yaml", "x: 1")
     _write(tmp_path / "plan" / "scenario.yaml", "x: 1")
     assert probes.probe_files(tmp_path, None) == [
-        ("implement/a", role),
         ("plan/b", installed),
+        ("roles/implement/a", role),
     ]
     assert probes.probe_files(tmp_path, "plan") == [("plan/b", installed)]
 
 
 def test_skill_path_resolves_roles_and_installed_skills() -> None:
-    assert probes.skill_path("implement") == skills.roles_dir() / "implement" / "SKILL.md"
-    assert probes.skill_path("plan").parent.parent == skills.roles_dir()  # a role wins
+    assert probes.skill_path("roles/implement") == skills.roles_dir() / "implement" / "SKILL.md"
     assert probes.skill_path("memory") == skills.packaged() / "memory" / "SKILL.md"
-    with pytest.raises(Exception, match="no skill nope"):
-        probes.skill_path("nope")
+    for bad in ("nope", "roles/x", "implement"):  # `implement` is a role, not an installed skill
+        with pytest.raises(UserError, match=f"no skill {bad}"):
+            probes.skill_path(bad)
 
 
 def test_uncovered_lists_rules_without_a_probe(tmp_path: Path) -> None:
     _, found = _role_rules()
-    assert len(probes.uncovered(tmp_path, "implement")) == len(found)
+    assert len(probes.uncovered(tmp_path, "roles/implement")) == len(found)
     _probe(tmp_path, "one", found[0].text)
-    left = probes.uncovered(tmp_path, "implement")
+    left = probes.uncovered(tmp_path, "roles/implement")
     assert len(left) == len(found) - 1
     assert found[0] not in left
 
@@ -116,6 +116,32 @@ def test_a_contract_probe_covers_its_rule(tmp_path: Path) -> None:
     _, found = _role_rules()
     _write(
         tmp_path / "roles" / "implement" / "probes" / "c.yaml",
-        f"skill: implement\nrule: {found[1].text!r}\nkind: contract\ntest: a.py::test_b\n",
+        f"skill: roles/implement\nrule: {found[1].text!r}\nkind: contract\ntest: a.py::test_b\n",
     )
-    assert found[1] not in probes.uncovered(tmp_path, "implement")
+    assert found[1] not in probes.uncovered(tmp_path, "roles/implement")
+
+
+def test_plan_role_and_plan_skill_are_distinct() -> None:
+    role, skill = probes.skill_path("roles/plan"), probes.skill_path("plan")
+    assert role == skills.roles_dir() / "plan" / "SKILL.md"
+    assert skill == skills.packaged() / "plan" / "SKILL.md"
+    assert role != skill
+
+
+def test_a_probe_skill_must_equal_its_folder_address(tmp_path: Path) -> None:
+    phrase = _phrase(0)
+    folder = tmp_path / "roles" / "implement" / "probes"
+    _write(folder / "t.md", "t")
+    _write(
+        folder / "bare.yaml",
+        f"skill: implement\nrule: {phrase!r}\nstep: s\nticket: t.md\nexpect: {{contains: [x]}}\n",
+    )
+    [problem] = probes.lint_probes(tmp_path)
+    assert "roles/implement" in problem.message
+
+
+def test_a_role_probe_needs_a_non_empty_expect() -> None:
+    with pytest.raises(ValidationError, match="a role probe needs an expect"):
+        Probe(skill="roles/implement", rule="x", step="s", ticket="t")
+    with pytest.raises(ValidationError, match="a session probe needs an expect"):
+        Probe(skill="plan", rule="x", kind="session", turn="t", expect={"contains": []})
