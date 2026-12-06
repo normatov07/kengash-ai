@@ -83,6 +83,9 @@ class CaseResult:
     seconds: float = 0.0
     recall: float | None = None
     false_positives: int | None = None
+    # a review call's error (rate_limit, network, auth, crash, schema) and its detail: the case
+    # did not run, so `compare` leaves it out, as it does a skipped one (ruling R7)
+    error: str = ""
 
 
 @dataclass
@@ -149,7 +152,7 @@ def roles_at(ref: str, folder: Path) -> Path:
 def run(cases: Sequence[str] | None, *, ref: str | None, reps: int, out: Path) -> Path:
     """Each case `reps` times, on the role skills of `ref` (the working tree's without one);
     the results file, rewritten after each case. `complete` is false when a case timed out or
-    the run was interrupted; leftover workers are stopped either way."""
+    errored, or the run was interrupted; leftover workers are stopped either way."""
     loaded = [load_case(name) for name in (cases or case_names())]
     if not loaded:
         raise UserError(f"no benchmark cases in {CASES_DIR}")
@@ -178,7 +181,7 @@ def run(cases: Sequence[str] | None, *, ref: str | None, reps: int, out: Path) -
                 _write(path, label, False, results)
                 if result.skipped:
                     break  # a missing toolchain is missing on every rep
-        complete = not any(result.status.startswith("timeout") for result in results)
+        complete = not any(r.status.startswith("timeout") or r.error for r in results)
     except KeyboardInterrupt:
         print("interrupted: the results are partial", file=sys.stderr)
     finally:
@@ -365,9 +368,10 @@ def _review(case: Case, box: Sandbox, work: Path) -> CaseResult:
         tokens += result.usage.tokens
         seconds = round(time.monotonic() - started, 1)
         if result.error or not isinstance(result.output, ReviewOutput):
-            why = f"{result.error}: {result.detail}" if result.error else "no review output"
-            status = f"error: {step}: {why}"[:TAIL]
-            return CaseResult(case.name, status=status, tokens=tokens, seconds=seconds)
+            why = f"{result.error}: {result.detail}" if result.error else "schema: no review"
+            error = " ".join(why.split())[:TAIL]
+            status = f"error at {step}"
+            return CaseResult(case.name, status=status, tokens=tokens, seconds=seconds, error=error)
         verdicts.append(f"{step} {result.output.verdict}")
         for finding in result.output.findings:
             found = finding.model_dump()
@@ -408,7 +412,8 @@ def score_review(
 def compare(a: Path, b: Path) -> tuple[str, bool]:
     """The table of two results files, and whether B meets the acceptance rule: no case that
     passed in A fails in B, the passing runs total no lower, and B ran every case A ran. A
-    case skipped on either side is not compared: never a regression, never a pass."""
+    case skipped or errored on either side is not compared: never a regression, never a pass,
+    in neither total (ruling R7)."""
     sides = [_load(a), _load(b)]
     named = [_by_case(side) for side in sides]
     names = list(dict.fromkeys([*named[0], *named[1]]))
@@ -420,10 +425,14 @@ def compare(a: Path, b: Path) -> tuple[str, bool]:
     for name in names:
         runs = [side.get(name, []) for side in named]
         skipped = [next((r["skipped"] for r in side if r.get("skipped")), "") for side in runs]
-        cells = [_cell(side, skip) for side, skip in zip(runs, skipped, strict=True)]
+        errors = [next((r["error"] for r in side if r.get("error")), "") for side in runs]
+        cells = [
+            _cell(side, skip, err) for side, skip, err in zip(runs, skipped, errors, strict=True)
+        ]
         note = ""
-        if any(skipped):
-            note = f"not compared: {' / '.join(dict.fromkeys(s for s in skipped if s))}"
+        if any(skipped) or any(errors):
+            why = dict.fromkeys(s for s in [*skipped, *errors] if s)
+            note = f"not compared: {' / '.join(why)}"
         elif not runs[1] or not runs[0]:
             note = f"not compared: not run in {'B' if not runs[1] else 'A'}"
             if not runs[1]:
@@ -472,9 +481,11 @@ def _by_case(data: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
-def _cell(runs: list[dict[str, Any]], skipped: str) -> str:
+def _cell(runs: list[dict[str, Any]], skipped: str, error: str) -> str:
     if skipped:
         return "skipped"
+    if error:
+        return "error"
     if not runs:
         return "-"
     passes = sum(bool(result.get("passed")) for result in runs)
@@ -545,8 +556,9 @@ def _tail(text: str) -> str:
 def _summary(data: Mapping[str, Any]) -> str:
     lines = []
     for result in data["results"]:
-        if result.get("skipped"):
-            lines.append(f"{result['name']:<18} skipped: {result['skipped']}")
+        if result.get("skipped") or result.get("error"):
+            why = f"skipped: {result['skipped']}" if result.get("skipped") else result["error"]
+            lines.append(f"{result['name']:<18} {why}")
             continue
         verdict = "pass" if result.get("passed") else "fail"
         line = f"{result['name']:<18} {verdict:<5} {result.get('status', '')}"

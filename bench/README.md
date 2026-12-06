@@ -16,13 +16,13 @@ make bench-compare A=bench/results/<a>.json B=bench/results/<b>.json
 - `REF` swaps only `src/kengash_ai/roles/`. Each `<role>/SKILL.md` at that ref is written to a temporary folder that `KENGASH_ROLES_DIR` names, and every worker reads its role skill from there. The installed skills (`skills/`) are not swapped, because the benchmark drives workers and workers use only role skills.
 - Results go to `bench/results/<date>-<ref>.json` (`worktree` without a ref), rewritten after each case. Each case's sandbox stays under `bench/results/work/<date>-<ref>/<case>-<rep>/`, holding its store, repo, worker logs and `hidden.out`. The folder is git-ignored.
 - A case whose `needs` are not on PATH is skipped, and the reason is recorded once: `needs go`.
-- A run that is interrupted (Ctrl-C or SIGTERM), or in which a case timed out, writes `"complete": false`. Either way it stops every worker the sandbox store still lists.
+- A run that is interrupted (Ctrl-C or SIGTERM), or in which a case timed out or errored, writes `"complete": false`. Either way it stops every worker the sandbox store still lists.
 - `bench-compare` exits 0 when B meets the acceptance rule:
   - no case that passed in A fails in B;
   - B's total of passing runs is no lower than A's;
   - B ran every case that A ran.
 
-  A case skipped on either side is "not compared": it is never a regression and never a pass. With `REPS`, a case passes when most of its runs pass.
+  A case skipped or errored on either side is "not compared": it is never a regression and never a pass, and it counts in neither total. A quota hit must never look like a skill regression. With `REPS`, a case passes when most of its runs pass.
 
 ## A case
 
@@ -87,3 +87,4 @@ Every case gets the same setup, as `kengash skills eval` builds a sandbox:
   - `recall`: the share of seeded lines that have a finding in the same file within 3 lines, at any severity;
   - `false_positives`: high and medium findings near no seeded line;
   - `passed`: recall is 1.0 and there is at most 1 false positive.
+- A call that errors (`rate_limit`, `network`, `auth`, `crash`, `schema`) stops the case unscored: `error` holds the kind and detail, `passed` is false, and the run is not complete. Re-run the case.

@@ -317,3 +317,47 @@ def test_smoke_case_runs_end_to_end_with_fake_clis(
     system = implement["argv"][implement["argv"].index("--append-system-prompt") + 1]
     assert "Body of implement at the ref." in system
     assert "--model" in review["argv"] and "haiku" in review["argv"]
+
+
+def test_a_review_step_error_is_not_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_clis: FakeClis
+) -> None:
+    # ruling R7: a quota hit never looks like a skill regression
+    root = tmp_path / "cases"
+    _case(root, "seeded", REVIEW, {"repo/app.py": "x = 1\n", "change/app.py": CHANGE})
+    monkeypatch.setattr(bench, "CASES_DIR", root)
+    fake_clis.queue("claude", fixture="claude/usage_limit.json", exit=1)
+    out = bench.run(["seeded"], ref=None, reps=1, out=tmp_path / "results")
+    data = json.loads(out.read_text())
+    (result,) = data["results"]
+    assert result["error"].startswith("rate_limit") and result["passed"] is False
+    assert result["recall"] is None and data["complete"] is False
+    assert len(fake_clis.calls("claude")) == 1  # the security step never ran
+
+
+def test_compare_skips_cases_that_errored_on_either_side(tmp_path: Path) -> None:
+    a = _file(
+        tmp_path,
+        "a",
+        [
+            {"name": "py-callers", "passed": True},
+            {"name": "review-seeded", "passed": True},
+            {"name": "plan-trap", "error": "network: reset"},
+        ],
+    )
+    b = _file(
+        tmp_path,
+        "b",
+        [
+            {"name": "py-callers", "passed": True},
+            {"name": "review-seeded", "error": "rate_limit: usage limit reached"},
+            {"name": "plan-trap", "passed": True},
+        ],
+        complete=False,
+    )
+    table, ok = bench.compare(a, b)
+    assert ok, table
+    assert "not compared: rate_limit: usage limit reached" in _row(table, "review-seeded")
+    assert "not compared: network: reset" in _row(table, "plan-trap")
+    assert "regression" not in table and "fixed" not in table
+    assert "total: A 1, B 1 passing over 1 compared case" in table
