@@ -38,9 +38,21 @@ ROLES = (
 )
 
 
+ROLES_ENV = "KENGASH_ROLES_DIR"  # the benchmark's swap of the built-in role skills (SP24)
+
+
 def roles_dir() -> Path:
-    """The package's role skills, `kengash_ai/roles/<role>/SKILL.md`."""
-    return Path(str(resources.files("kengash_ai") / "roles"))
+    """The package's role skills, `kengash_ai/roles/<role>/SKILL.md`; `KENGASH_ROLES_DIR`
+    names another folder of them, which must hold every role: a missing one is named, never
+    filled in from the package."""
+    override = os.environ.get(ROLES_ENV)
+    if not override:
+        return Path(str(resources.files("kengash_ai") / "roles"))
+    folder = Path(override)
+    for role in ROLES:
+        if not (folder / role / "SKILL.md").is_file():
+            raise UserError(f"{ROLES_ENV}={folder} has no {role}/SKILL.md")
+    return folder
 
 
 def role_file(paths: StorePaths, slug: str | None, skill: str) -> Path | None:

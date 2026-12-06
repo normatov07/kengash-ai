@@ -1,6 +1,8 @@
 """Skill eval scenarios, `evals/<skill>/<scenario>.yaml` (SP4 spec decision 11)."""
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # an event type, or a type with fields its event must carry: `{type: step.end, by: session}`
 JournalMatch = str | dict[str, str | int | bool]
@@ -56,3 +58,46 @@ class EvalScenario(_Eval):
     turns: list[str] = Field(min_length=1)
     expect: Expect
     timeout_s: int = Field(900, ge=1)
+
+
+class FindingMatch(_Eval):
+    """A review output must hold (or must not hold) a finding in `file` at one of `severity`."""
+
+    file: str
+    severity: list[str] = Field(default_factory=lambda: ["high", "medium"])
+
+
+class ProbeExpect(_Eval):
+    contains: list[str] = Field(default_factory=list)  # case-insensitive substrings of the output
+    absent: list[str] = Field(default_factory=list)
+    fields: dict[str, str] = Field(default_factory=dict)  # dotted paths into a structured output
+    findings: list[FindingMatch] = Field(default_factory=list)
+    no_findings: list[FindingMatch] = Field(default_factory=list)
+
+
+class Probe(_Eval):
+    """One rule of a skill and the check that proves it (SP24 spec §5)."""
+
+    skill: str
+    rule: str  # a phrase `rules.find` resolves to one rule
+    kind: Literal["role", "session", "contract"] = "role"
+    step: str = ""
+    ticket: str = ""  # a fixture ticket file beside the probe
+    goal: str = "probe"
+    repo: dict[str, str] = Field(default_factory=dict)
+    change: dict[str, str] = Field(default_factory=dict)
+    turn: str = ""
+    context: str = ""
+    test: str = ""  # a contract probe: the pytest node id that proves the line
+    expect: ProbeExpect = Field(default_factory=ProbeExpect)
+    reps: int = Field(5, ge=1)
+
+    @model_validator(mode="after")
+    def _needs(self) -> "Probe":
+        need = {"role": ("step", "ticket"), "session": ("turn",), "contract": ("test",)}
+        missing = [name for name in need[self.kind] if not getattr(self, name)]
+        if missing:
+            raise ValueError(f"a {self.kind} probe needs {' and '.join(missing)}")
+        if self.kind != "contract" and not any(self.expect.model_dump().values()):
+            raise ValueError(f"a {self.kind} probe needs an expect")
+        return self

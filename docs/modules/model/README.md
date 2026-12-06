@@ -71,3 +71,4 @@ Pydantic schemas and error types that every other unit shares. No I/O and no imp
 - 2026-12-05: a failing `ReviewOutput` may name no new finding when one of its verdicts is `not_addressed` (SP23).
 - 2026-12-05: `TicketState.session_turns`, `WorkerRecord.job` `done` (SP23).
 - 2026-12-06: `Expect.journal` and `absent` take `JournalMatch` items: an event type, or `{type: …, <field>: <value>}` (a match without `type` is refused) (SP23 final review I7).
+- 2026-12-06: `Probe`, `ProbeExpect`, `FindingMatch` (`evals/<skill>/probes/*.yaml`): `kind` role (needs `step`, `ticket`), session (`turn`) or contract (`test`, a pytest node id); a role or session probe needs a non-empty `expect` (SP24).

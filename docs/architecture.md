@@ -59,6 +59,7 @@ Each registered repo gets one directory symlink, `<repo>/.kengash -> ~/.kengash/
 - `src/kengash_ai/`: the package; each module has `docs/modules/<module>/README.md`
 - `scripts/`: repository checks (`check_md_caps.py`, `check_docs_sync.py`), run by `make docs`, pre-commit and CI
 - `evals/`: skill eval scenarios (`make evals`, never in `make check`)
+- `bench/`: benchmark cases run by `scripts/bench.py` (`make bench`, never in `make check`; `bench/README.md`)
 - `tests/`: the pytest suite (`make test`); `tests/live/` runs the real CLIs (`make live`, never in `make check`)
 - `docs/`: index in `docs/README.md`
 - `skills/`: installed skills (data; force-included in the wheel); `.claude-plugin/` and `.antigravity-plugin/`: plugin manifests

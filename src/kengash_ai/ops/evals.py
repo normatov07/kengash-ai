@@ -288,14 +288,14 @@ def run_scenario(
     """Build the sandbox, run every turn headless, stop leftover workers, check."""
     home, repo = work / "home" / ".kengash", work / "repo"
     paths = StorePaths(home)
-    env = _env(agent, home, work)
+    env = sandbox_env(agent, home, work)
 
     def failed(reason: str) -> EvalRun:
         return EvalRun(name, agent, False, reason, work)
 
-    _scratch_repo(repo, scenario.files, env)
+    scratch_repo(repo, scenario.files, env)
     values = agent_values(agent, model)
-    init = _kengash(["init", str(repo)], env, repo)
+    init = kengash(["init", str(repo)], env, repo)
     if init.returncode != 0:
         return failed(f"kengash init failed: {_tail(init.stderr)}")
     slug = next(iter(load_registry(paths).projects))
@@ -304,7 +304,7 @@ def run_scenario(
             target.write_text(fill(scenario.settings, values), encoding="utf-8")
     for number, step in enumerate(scenario.setup, 1):
         args = [fill(arg, values) for arg in step.args]
-        done = _kengash(args, env, repo, stdin=fill(step.stdin, values))
+        done = kengash(args, env, repo, stdin=fill(step.stdin, values))
         if done.returncode != 0:
             return failed(f"setup step {number} failed: {_tail(done.stderr or done.stdout)}")
         if step.save:
@@ -383,7 +383,7 @@ def _turns(
             found_session, reply = parse_turn(agent, result.stdout)
             session = found_session or session
     finally:
-        _stop_workers(paths)
+        stop_workers(paths)
     problem = check(scenario.expect, paths, slug, values, reply)
     if problem is None and scenario.expect.clean:
         changed = sorted(_changes(repo) - before)
@@ -453,7 +453,7 @@ def _dotted(record: Mapping[str, Any], field: str) -> str:
     return "" if value is None else str(value)
 
 
-def _env(agent: str, home: Path, work: Path) -> dict[str, str]:
+def sandbox_env(agent: str, home: Path, work: Path) -> dict[str, str]:
     """The conductor's environment: no API keys or conductor markers, its own store and
     git identity, and this interpreter's `kengash` first on PATH."""
     work.mkdir(parents=True, exist_ok=True)
@@ -468,7 +468,7 @@ def _env(agent: str, home: Path, work: Path) -> dict[str, str]:
     return env
 
 
-def _scratch_repo(repo: Path, files: Mapping[str, str], env: Mapping[str, str]) -> None:
+def scratch_repo(repo: Path, files: Mapping[str, str], env: Mapping[str, str]) -> None:
     repo.mkdir(parents=True, exist_ok=True)
     for name, text in {"README.md": "scratch\n", **files}.items():
         path = repo / name
@@ -478,9 +478,10 @@ def _scratch_repo(repo: Path, files: Mapping[str, str], env: Mapping[str, str]) 
         subprocess.run(["git", *args], cwd=repo, env=dict(env), check=True, capture_output=True)
 
 
-def _kengash(
-    args: list[str], env: Mapping[str, str], cwd: Path, *, stdin: str = ""
+def kengash(
+    args: list[str], env: Mapping[str, str], cwd: Path, *, stdin: str = "", timeout: float = 300
 ) -> subprocess.CompletedProcess[str]:
+    """This interpreter's `kengash` with `args`, its output captured, never raising on exit."""
     return subprocess.run(
         [str(BIN / "kengash"), *args],
         cwd=cwd,
@@ -488,7 +489,7 @@ def _kengash(
         input=stdin,
         capture_output=True,
         text=True,
-        timeout=300,
+        timeout=timeout,
         check=False,
     )
 
@@ -519,7 +520,7 @@ def _stop_ui(paths: StorePaths) -> None:
     runtime.drop_ui(paths)
 
 
-def _stop_workers(paths: StorePaths) -> None:
+def stop_workers(paths: StorePaths) -> None:
     """End the process group of every worker the conductor left running."""
     for record in runtime.load_workers(paths):
         with contextlib.suppress(ProcessLookupError, PermissionError):

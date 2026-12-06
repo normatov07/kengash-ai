@@ -14,3 +14,6 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# benchmark results (SP24 spec §5.2); the sandboxes live in a temporary folder
+bench/results/

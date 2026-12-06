@@ -100,7 +100,7 @@ Reviews always run as separate workers. Every ticket keeps one review thread (`k
 | `kengash settings show\|get\|check`, `memory …`, `context` | settings, memory and the conductor's digest |
 | `kengash agent new\|edit\|copy\|show\|remove` | agents: yours in full, built-in ones' CLI, fallbacks and switches |
 | `kengash workflow new\|rename\|remove\|route\|set` | workflows and which one each importance gets |
-| `kengash skills install\|show\|lint\|eval`, `ui open\|stop` | skills and the web UI |
+| `kengash skills install\|show\|lint\|eval\|probe`, `ui open\|stop` | skills and the web UI |
 
 Every command takes `--help`, and most take `--json`. Exit codes: 0 done, 1 a problem, 3 timed out, 4 setup needed, 5 your decision needed, 6 another loop covers the project.
 
@@ -165,6 +165,7 @@ Requires uv and GNU make. See [CONTRIBUTING.md](CONTRIBUTING.md).
     make audit   # known vulnerabilities in the locked dependencies
     make live    # live smoke on the real CLIs (spends quota)
     make evals   # skill evals on the real CLIs (spends quota)
+    make bench   # role skills on benchmark tickets (spends quota; bench/README.md)
 
 Design: [docs/superpowers/specs/](docs/superpowers/specs/). Agent instructions: [AGENTS.md](AGENTS.md). Changes: [CHANGELOG.md](CHANGELOG.md).
 

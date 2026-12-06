@@ -11,6 +11,7 @@ Status: all 23 sub-projects built (Foundation; Store + `kengash` CLI; Engine; Sk
 - `make fmt`: format and auto-fix
 - `make live`: live smoke on the real provider CLIs (spends subscription quota; never in `make check`)
 - `make evals`: every skill scenario on every installed agent (spends quota; never in `make check`)
+- `make bench REF=<ref>`, `make bench-compare A=… B=…`: role skills measured on real tickets (`bench/README.md`; spends quota; never in `make check`)
 - `make dist`: build the release artifacts and check them; `make audit`: known vulnerabilities in the locked dependencies
 - One test: `uv run pytest tests/test_cli.py::test_version_names_the_package`
 - `make docs DOCS_BASE=origin/main`: docs checks against another base
