@@ -11,6 +11,7 @@ from kengash_ai.store.paths import StorePaths
 
 IMPLEMENTER = "implementer"
 REVIEWER = "code-reviewer"
+SESSION = "session"  # `step.end` by a conductor's session (SP23)
 
 
 @dataclass
@@ -22,6 +23,7 @@ class ModelRow:
     tokens: int = 0
     reviewed: int = 0
     passed: int = 0
+    session: bool = False  # a conductor's session ran it: tokens unmeasured (SP23)
 
 
 @dataclass
@@ -59,6 +61,7 @@ class Stats:
     gates: dict[str, int] = field(default_factory=dict)  # cause → how many
     quota_minutes: int = 0  # steps waiting for a subscription limit, added up
     lead: LeadTime = field(default_factory=LeadTime)
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
     @property
     def mean_workers(self) -> float:
@@ -106,11 +109,14 @@ def _count_step(
 ) -> None:
     tokens = extra.get("tokens")
     spent = int(tokens.get("in", 0)) + int(tokens.get("out", 0)) if isinstance(tokens, dict) else 0
+    session = extra.get("by") == SESSION
+    if session:  # a session's tokens are not measured, so they count in no total (SP23)
+        spent = 0
     found.tokens += spent
     ticket = event.ticket or ""
     if extra.get("role") == IMPLEMENTER:
         cli = f"{extra.get('provider')}/{extra.get('model')}"
-        row = rows.setdefault(cli, ModelRow(cli))
+        row = rows.setdefault(f"{cli} session" if session else cli, ModelRow(cli, session=session))
         row.runs += 1
         row.tokens += spent
         last[ticket] = row

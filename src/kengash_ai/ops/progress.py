@@ -78,6 +78,20 @@ def snapshot(project: str | None) -> list[Progress]:
     return running(paths, records.scope(paths, project))
 
 
+def sessions(project: str | None) -> list[str]:
+    """One line per live session hold in scope: `<id> <project> <step> session <agent> pid
+    <pid> since <hh:mm>` (SP23); a hold whose process is gone is no session."""
+    paths = StorePaths.default()
+    slugs = records.scope(paths, project)
+    lines: list[str] = []
+    for hold in runtime.load_holds(paths):
+        if hold.project in slugs and lifecycle.pid_alive(hold.pid):
+            since = hold.since.astimezone().strftime("%H:%M")
+            head = f"{hold.ticket} {hold.project} {hold.step} session {hold.agent}"
+            lines.append(f"{head} pid {hold.pid} since {since}")
+    return lines
+
+
 def short(found: list[Progress]) -> str:
     """One line for a status bar: `kg: <N> running · <id> <step>→<provider> <elapsed>
     <action>`, or `kg: nothing running`."""

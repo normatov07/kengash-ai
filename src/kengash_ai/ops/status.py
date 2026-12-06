@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from kengash_ai.model import Folder
-from kengash_ai.ops import records
+from kengash_ai.ops import lifecycle, records
 from kengash_ai.ops.workspace import OpenGate, open_gates
 from kengash_ai.store.paths import StorePaths
 
@@ -20,6 +20,7 @@ class ProjectStatus:
 @dataclass
 class Board:
     projects: list[ProjectStatus]
+    scope: str = ""  # the slug covered, or `all` (SP23)
 
 
 def board(project: str | None = None) -> Board:
@@ -34,7 +35,11 @@ def board(project: str | None = None) -> Board:
             )
             for folder in Folder
         }
-        found.append(
-            ProjectStatus(slug, folders, dict(sorted(statuses.items())), open_gates(paths, slug))
-        )
+        waiting = [  # tickets waiting for a session to take their step (SP23)
+            OpenGate(doc.meta.id, lifecycle.SESSION.partition("/")[2], doc.meta.title)
+            for doc in records.project_tickets(paths, slug).values()
+            if doc.meta.status == lifecycle.SESSION
+        ]
+        gates = [*open_gates(paths, slug), *waiting]
+        found.append(ProjectStatus(slug, folders, dict(sorted(statuses.items())), gates))
     return Board(found)

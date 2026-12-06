@@ -18,6 +18,7 @@ Role skills, data only (system spec §8.2; SP4 spec decision 3): the instruction
 
 ## Changes
 
+- 2026-12-06: `implement` answers every open finding in `replies` (`fixed` or `disputed`) and adds a `comment` only for what the next agent must know; `review-*` give `why` and a 3-word-plus `fix` on blocking findings, a `verdicts` entry for every open finding in the ticket's thread, and on a re-review raise new blocking findings only in the fix's files or at high (SP23).
 - 2026-11-09: the planner keeps and the reviewer checks `Provides` lines (SP20).
 - 2026-11-09: the plan reviewer checks Lasting decisions; worker decisions stay under 20 words (SP18).
 - 2026-11-08: `implement` runs checks when its tools allow and never writes `BLOCKED` for a refused command (eval `loop/parallel`); `review-security`, like `review-code`, uses `line` 0 for something missing (SP17 review).

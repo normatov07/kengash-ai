@@ -21,8 +21,9 @@ def test_next_lists_runnable_tickets(
     result = runner.invoke(app, ["next"])
     assert result.exit_code == 0
     assert result.stdout == (
-        "7b55e0c1 payments-api critical plan→claude Rotate keys\n"
-        "a91b3d07 payments-api critical plan→claude Rotate keys\n"
+        "scope: payments-api\n"
+        "7b55e0c1 payments-api critical plan→claude team Rotate keys\n"
+        "a91b3d07 payments-api critical plan→claude team Rotate keys\n"
     )  # planning steps edit nothing, so overlapping touches start together (SP16)
     data = json.loads(runner.invoke(app, ["next", "--json"]).stdout)
     assert data["held_back"] == {}
@@ -31,7 +32,9 @@ def test_next_lists_runnable_tickets(
 def test_next_says_why_nothing_can_run(
     inside_registered_repo: Path, store_paths: StorePaths, make_ticket: Make
 ) -> None:
-    assert runner.invoke(app, ["next"]).stdout == "nothing runnable: the queue is empty\n"
+    assert runner.invoke(app, ["next"]).stdout == (
+        "scope: payments-api\nnothing runnable: the queue is empty\n"
+    )
     project = store_paths.project("payments-api")
     gate = make_ticket(status="in_process/awaiting_merge", step=None)  # still holds its paths
     documents.save_ticket(project, gate)
@@ -39,7 +42,9 @@ def test_next_says_why_nothing_can_run(
     documents.save_ticket(project, blocked)
     documents.save_ticket(project, make_ticket("3c9d0e11", step="implement", loop=2))
     result = runner.invoke(app, ["next"])
-    assert result.stdout == "nothing runnable: 1 held back, 1 blocked, 1 at gates\n"
+    assert result.stdout == (
+        "scope: payments-api\nnothing runnable: 1 held back, 1 blocked, 1 at gates\n"
+    )
 
 
 def test_next_prints_at_most_five_lines(
@@ -53,7 +58,7 @@ def test_next_prints_at_most_five_lines(
         documents.save_ticket(project, make_ticket(f"aaaaaaa{number}", touches=[f"d{number}"]))
     lines = runner.invoke(app, ["next"]).stdout.splitlines()
     assert len(lines) == 5
-    assert lines[-1] == "+3 more; run: kengash next --json"
+    assert lines[-1] == "+4 more; run: kengash next --json"
 
 
 def test_next_and_lists_take_a_project_folder(
@@ -66,7 +71,7 @@ def test_next_and_lists_take_a_project_folder(
     assert (
         by_folder.stdout
         == by_name.stdout
-        == "7b55e0c1 payments-api critical plan→claude Rotate keys\n"
+        == "scope: payments-api\n7b55e0c1 payments-api critical plan→claude team Rotate keys\n"
     )
     listed = runner.invoke(app, ["ticket", "list", "-p", "."])
     assert listed.stdout.startswith("7b55e0c1 in_queue/ready critical payments-api: ")

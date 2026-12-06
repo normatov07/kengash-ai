@@ -1,6 +1,6 @@
 """Schemas and errors shared by every unit; no I/O and no kengash imports."""
 
-from kengash_ai.model.core import Folder, Gate, Importance, ShortId, Title, utc_now
+from kengash_ai.model.core import Folder, Gate, Importance, Mode, ShortId, Title, utc_now
 from kengash_ai.model.documents import (
     PLAN_SECTIONS,
     SUB_STATUSES,
@@ -22,7 +22,7 @@ from kengash_ai.model.errors import (
     UserError,
     WaitTimeout,
 )
-from kengash_ai.model.evals import EvalScenario, Expect, RecordsExpect, SetupStep
+from kengash_ai.model.evals import EvalScenario, Expect, JournalMatch, RecordsExpect, SetupStep
 from kengash_ai.model.events import Event
 from kengash_ai.model.registry import ProjectEntry, Registry
 from kengash_ai.model.runtime import (
@@ -36,6 +36,7 @@ from kengash_ai.model.runtime import (
     RelayIntent,
     Running,
     SentBack,
+    SessionHold,
     SlotEntry,
     SlotTable,
     TicketState,
@@ -69,6 +70,8 @@ from kengash_ai.model.steps import (
     Decision,
     ErrorKind,
     Finding,
+    FindingReply,
+    FindingVerdict,
     HarvestFact,
     HarvestOutput,
     OutputKind,
@@ -84,6 +87,7 @@ from kengash_ai.model.steps import (
     WorkOutput,
     parse_output,
 )
+from kengash_ai.model.thread import EntryKind, ThreadEntry
 
 __all__ = [
     "BUILTIN_KINDS",
@@ -104,11 +108,14 @@ __all__ = [
     "CustomStep",
     "Decision",
     "Doc",
+    "EntryKind",
     "ErrorKind",
     "EvalScenario",
     "Event",
     "Expect",
     "Finding",
+    "FindingReply",
+    "FindingVerdict",
     "Folder",
     "Gate",
     "HarvestCursors",
@@ -117,11 +124,13 @@ __all__ = [
     "HarvestOutput",
     "Importance",
     "JournalCursor",
+    "JournalMatch",
     "KengashError",
     "Kind",
     "Logs",
     "LoopBusy",
     "LoopLease",
+    "Mode",
     "NeedsSetup",
     "NeedsUser",
     "OutputKind",
@@ -141,6 +150,7 @@ __all__ = [
     "ReviewOutput",
     "Running",
     "SentBack",
+    "SessionHold",
     "SessionRef",
     "Settings",
     "SetupStep",
@@ -152,6 +162,7 @@ __all__ = [
     "StepOutput",
     "StepRequest",
     "StepResult",
+    "ThreadEntry",
     "Ticket",
     "TicketInput",
     "TicketState",

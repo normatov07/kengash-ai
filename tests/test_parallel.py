@@ -5,7 +5,8 @@ SP16 spec §3.7, §3.8)."""
 from collections.abc import Callable
 
 from conftest import Engine, Events, FakeClis
-from test_lifecycle import REVIEW_PASS, wait_until
+from test_lifecycle import wait_until
+from test_ops_steps import REVIEW_PASS
 from typer.testing import CliRunner
 
 from kengash_ai.cli import app
@@ -42,6 +43,8 @@ def test_tickets_plan_at_once_and_an_overlapping_one_waits_to_edit(
     # 7b55e0c1 and 1c2d3e4f overlap: whichever plans first edits first; the other waits
     pair = ("7b55e0c1", "1c2d3e4f")
     wait_until(lambda: _settled(engine, pair), 60)
+    # the step end writes `waiting_paths`; the worker's next `begin` journals `ticket.waiting`
+    wait_until(lambda: any(e["type"] == "ticket.waiting" for e in journal_events()), 30)
     tickets = records.project_tickets(engine.paths, engine.slug)
     first = next(i for i in pair if tickets[i].meta.status == AWAITING)
     waiter = next(i for i in pair if i != first)

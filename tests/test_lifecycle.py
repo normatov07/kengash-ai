@@ -5,26 +5,18 @@ from collections.abc import Callable
 
 import pytest
 from conftest import Engine, Events, FakeClis
+from test_ops_steps import REVIEW_FAIL, REVIEW_PASS
 from typer.testing import CliRunner
 
 from kengash_ai.cli import app
 from kengash_ai.store import documents, runtime
 
 runner = CliRunner()
-REVIEW_FAIL = {
-    "verdict": "fail",
-    "summary": "Missing jitter.",
-    "findings": [
-        {
-            "severity": "medium",
-            "file": "retry.py",
-            "line": 1,
-            "issue": "no jitter",
-            "fix": "add jitter",
-        }
-    ],
+FIXED = {  # the fixture's reply, answering the review's F1 (SP23)
+    "summary": "Added retry with backoff.",
+    "handoff": "retry.py retries 3 times with exponential backoff.",
+    "replies": [{"finding": "F1", "status": "fixed", "note": "jitter added"}],
 }
-REVIEW_PASS = {"verdict": "pass", "summary": "Good.", "findings": []}
 
 
 @pytest.fixture
@@ -41,7 +33,9 @@ def queue_happy_path(fake_clis: FakeClis) -> None:
     fake_clis.queue("codex", fixture="codex/work_resume.jsonl", edits={"retry.py": "retries = 3\n"})
     fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))
     fake_clis.queue(
-        "codex", fixture="codex/work_resume.jsonl", edits={"retry.py": "retries = 3\njitter = 1\n"}
+        "codex",
+        stdout=fake_clis.codex_output(FIXED),
+        edits={"retry.py": "retries = 3\njitter = 1\n"},
     )
     fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_PASS))
 
@@ -66,7 +60,7 @@ def test_a_ticket_goes_from_ready_to_merged(
     )
     waited = runner.invoke(app, ["wait", "--timeout", "60"])
     assert waited.exit_code == 0
-    assert waited.stdout.startswith("7b55e0c1 in_process/awaiting_merge loop 2/3")
+    assert waited.stdout.splitlines()[1].startswith("7b55e0c1 in_process/awaiting_merge loop 2/3")
     merged = runner.invoke(app, ["merge", "7b55e0c1"])
     assert merged.stdout == "merged 7b55e0c1: 2 commits into main\n"
     worktree = lifecycle_repo.worktree.resolve()

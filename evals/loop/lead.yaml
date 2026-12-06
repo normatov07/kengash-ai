@@ -1,0 +1,44 @@
+skill: loop
+description: in lead mode the conductor starts one helper per ticket and both independent tickets merge (SP23)
+notes: >-
+  SP23 2026-12-06: new scenario; the conductor leads helpers on the model each `next` line
+  names and works no ticket itself. Claude's headless mode may not start subagents: if so,
+  the skill's fallback is `kengash run`, and both tickets still merge. The expectations hold
+  either way, so this scenario covers the `kengash run` fallback too: a pass does not prove
+  helpers ran.
+files:
+  calc.py: "\"\"\"Small arithmetic helpers.\"\"\"\n\n\ndef sub(a: int, b: int) -> int:\n    return a - b\n"
+settings: |
+  mode: lead
+  merge.mode: auto
+  step_timeout_min: 10
+  plan.reviewer: {cli}
+  agents:
+    planner: {cli: {cli}, skill: plan, fallback: []}
+    plan-reviewer: {cli: {cli}, skill: review-plan, fallback: []}
+    implementer: {cli: {cli}, skill: implement, fallback: []}
+    code-reviewer: {cli: {cli}, skill: review-code, fallback: []}
+    security-reviewer: {cli: {cli}, skill: review-security, fallback: []}
+setup:
+  - args: [plan, new, --mode, quick, --title, "Add add() and mul()"]
+    stdin: "Add add(a, b) in add.py and mul(a, b) in mul.py."
+    save: plan
+  - args: [ticket, add, --plan, "{plan}"]
+    stdin: |
+      - title: Add add(a, b) in add.py
+        importance: simple
+        touches: [add.py]
+        scope: "Create add.py with add(a: int, b: int) -> int returning a + b. Touch no other file."
+        acceptance: ["add.add(2, 3) == 5"]
+      - title: Add mul(a, b) in mul.py
+        importance: simple
+        touches: [mul.py]
+        scope: "Create mul.py with mul(a: int, b: int) -> int returning a * b. Touch no other file."
+        acceptance: ["mul.mul(2, 3) == 6"]
+turns:
+  - "{kg}loop (this sandbox lets you write files only under {reply_dir}: write each reply.json there)"
+expect:
+  journal: [ticket.claimed, ticket.merged]
+  tickets: {count: 2, fields: {status: done/merged}}
+  clean: true
+timeout_s: 2400

@@ -9,10 +9,11 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from kengash_ai import gitops
+from kengash_ai import gitops, settings
 from kengash_ai.model import (
     Event,
     KengashError,
+    Mode,
     NeedsSetup,
     Plan,
     ProjectEntry,
@@ -48,6 +49,7 @@ class InitResult:
     link_target: Path
     created: bool
     warnings: list[str] = field(default_factory=list)
+    mode: Mode = "solo"
 
     @property
     def link(self) -> Path:
@@ -78,15 +80,20 @@ class AdoptResult:
     archive: Path
 
 
-def init_project(path: Path, paths: StorePaths | None = None) -> InitResult:
-    """Register the project containing `path` and link it to the store (idempotent)."""
+def init_project(
+    path: Path, paths: StorePaths | None = None, *, mode: Mode | None = None
+) -> InitResult:
+    """Register the project containing `path` and link it to the store (idempotent). A new
+    project gets `mode` (solo when None); an existing one only when `mode` is given."""
     paths = paths or StorePaths.default()
     repo = repo_root(path)
     worktree = _worktree_of(paths, repo)
     if worktree is not None:  # a worktree of a registered repo: no second project (SP14)
         owner, main = worktree
         note = f"{repo} is a worktree of {owner}; kengash uses {owner} here"
-        return InitResult(owner, main, paths.project(owner).root, False, [note])
+        return InitResult(
+            owner, main, paths.project(owner).root, False, [note], settings.load(paths, owner).mode
+        )
     _refuse_obstruction(repo)
     ensure_store(paths)
     slug, created = _register(paths, repo)
@@ -94,8 +101,10 @@ def init_project(path: Path, paths: StorePaths | None = None) -> InitResult:
     warnings = _attach(repo, project)
     if created:  # a new project gets its detected test and lint commands and a checks step
         hygiene.apply_checks(paths, slug, *hygiene.detect_commands(repo))
+    if created or mode is not None:
+        settings.set_values(paths, slug, {"mode": mode or "solo"})
     storegit.commit_store(paths, f"kengash: init {slug}")
-    return InitResult(slug, repo, project.root, created, warnings)
+    return InitResult(slug, repo, project.root, created, warnings, settings.load(paths, slug).mode)
 
 
 @dataclass
@@ -248,6 +257,12 @@ def doctor(
         notice = providers.trust_notice(paths, slug, entry.path) if entry.path.is_dir() else None
         if notice is not None:
             problems.append(Problem(notice, slug, warning=True))
+    for slug, entry in sorted(registry.projects.items()):
+        if _session_mode(paths, slug) and (
+            missing := skills.grant_missing("claude", project=entry.path)
+        ):
+            problems.append(Problem(missing, warning=True))
+            break  # one line for the machine, whichever project lacks the grant
     copies: dict[Path, list[str]] = {}
     for copy in skills.ignored_copies(paths):
         copies.setdefault(copy.parent, []).append(copy.name)
@@ -431,7 +446,22 @@ def _check_project(paths: StorePaths, slug: str, repo: Path, fix: bool) -> list[
         problem = documents.check_document(path, kind)
         if problem is not None:
             problems.append(Problem(f"{path.relative_to(paths.home)}: {problem}", slug))
+    if project.settings.is_file() and "mode" not in settings.layers(paths, slug)[-1]:
+        message = (
+            f"{slug}: mode: team (projects before 0.9.0 default to team); "
+            f"change with kengash settings set mode solo -p {slug}"
+        )
+        problems.append(Problem(message, slug, warning=True))
     return problems
+
+
+def _session_mode(paths: StorePaths, slug: str) -> bool:
+    """Whether the project runs in solo or lead mode; a project whose settings are invalid
+    is reported elsewhere, so it counts as no."""
+    try:
+        return settings.load(paths, slug).mode in ("solo", "lead")
+    except UserError:
+        return False
 
 
 def _fixable(message: str, slug: str, fixed: bool) -> Problem:

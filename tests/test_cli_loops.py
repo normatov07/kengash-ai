@@ -32,10 +32,10 @@ def as_conductor(monkeypatch: pytest.MonkeyPatch) -> As:
 @pytest.mark.usefixtures("inside_registered_repo")
 def test_claim_prints_and_a_second_conductor_exits_6(as_conductor: As) -> None:
     as_conductor(OTHER)
-    first = runner.invoke(app, ["loop", "claim"])
+    first = runner.invoke(app, ["loop", "claim", "--all"])
     assert (first.exit_code, first.stdout) == (
         0,
-        "loop claimed: all projects (watch: kengash watch)\n",
+        "scope: all (1 project)\nloop claimed: payments-api (watch: kengash watch)\n",
     )
     as_conductor(ME)
     second = runner.invoke(app, ["loop", "claim", "-p", "payments-api"])
@@ -54,7 +54,7 @@ def test_take_over_flag(as_conductor: As) -> None:
     taken = runner.invoke(app, ["loop", "claim", "-p", "payments-api", "--take-over"])
     assert (taken.exit_code, taken.stdout) == (
         0,
-        "loop claimed: payments-api (watch: kengash watch -p payments-api)\n",
+        "scope: payments-api\nloop claimed: payments-api (watch: kengash watch -p payments-api)\n",
     )
     as_conductor(OTHER)
     assert runner.invoke(app, ["loop", "claim", "-p", "payments-api"]).exit_code == 6
@@ -86,10 +86,13 @@ def test_release_without_a_lease(as_conductor: As) -> None:
 @pytest.mark.usefixtures("inside_registered_repo")
 def test_status_lines(as_conductor: As, store_paths: StorePaths) -> None:
     as_conductor(ME)
-    assert runner.invoke(app, ["loop", "status"]).stdout == "no loop running\nloop_start: ask\n"
+    assert runner.invoke(app, ["loop", "status"]).stdout == (
+        "scope: payments-api\nno loop running\nloop_start: ask\n"
+    )
     runner.invoke(app, ["loop", "claim", "-p", "payments-api"])
     mine = runner.invoke(app, ["loop", "status", "-p", "payments-api"]).stdout
     assert mine == (
+        "scope: payments-api\n"
         "this session holds the loop on payments-api\nloop_start: ask\nrelay on: payments-api\n"
     )
     settings = store_paths.project("payments-api").settings
@@ -98,6 +101,7 @@ def test_status_lines(as_conductor: As, store_paths: StorePaths) -> None:
     as_conductor(OTHER)
     seen = runner.invoke(app, ["loop", "status", "-p", "payments-api"]).stdout
     assert seen == (
+        "scope: payments-api\n"
         f"loop running: claude pid {ME.pid} on payments-api, seen just now\nloop_start: auto\n"
         "relay on: payments-api\n"
     )
@@ -106,9 +110,9 @@ def test_status_lines(as_conductor: As, store_paths: StorePaths) -> None:
 @pytest.mark.usefixtures("inside_registered_repo")
 def test_status_json(as_conductor: As) -> None:
     as_conductor(ME)
-    runner.invoke(app, ["loop", "claim"])
-    data = json.loads(runner.invoke(app, ["loop", "status", "--json"]).stdout)
-    assert data["loop_start"] == "ask"
+    runner.invoke(app, ["loop", "claim", "--all"])
+    data = json.loads(runner.invoke(app, ["loop", "status", "--all", "--json"]).stdout)
+    assert (data["loop_start"], data["scope"]) == ("ask", "all")
     (lease,) = data["leases"]
     assert (lease["pid"], lease["mine"], lease["scope"], lease["project"]) == (
         ME.pid,
@@ -121,13 +125,16 @@ def test_status_json(as_conductor: As) -> None:
 def test_status_outside_a_store_is_empty(as_conductor: As, tmp_path: Path) -> None:
     as_conductor(ME)
     result = runner.invoke(app, ["loop", "status"])
-    assert (result.exit_code, result.stdout) == (0, "no loop running\nloop_start: ask\n")
+    assert (result.exit_code, result.stdout) == (
+        0,
+        "scope: all (0 projects)\nno loop running\nloop_start: ask\n",
+    )
 
 
 @pytest.mark.usefixtures("inside_registered_repo")
 def test_wait_refuses_under_another_conductors_lease(as_conductor: As) -> None:
     as_conductor(OTHER)
-    runner.invoke(app, ["loop", "claim"])
+    runner.invoke(app, ["loop", "claim", "--all"])
     as_conductor(ME)
     refused = runner.invoke(app, ["wait", "--timeout", "0.1"])
     assert refused.exit_code == 6
@@ -169,6 +176,7 @@ def test_wait_folds_queued_lines_and_keeps_gates(
     journal.append(store_paths, _gate("aaaaaaa1"))
     lines = runner.invoke(app, ["wait", "--timeout", "0.1"]).stdout.splitlines()
     assert lines == [
+        "scope: payments-api",
         "aaaaaaa1 awaiting_merge loop 1/3: every step passed",
         "queued: 6 tickets ready; run: kengash next",
     ]
@@ -181,7 +189,7 @@ def test_capped_wait_points_at_status(as_conductor: As, store_paths: StorePaths)
     for n in range(6):
         journal.append(store_paths, _gate(f"aaaaaaa{n}"))
     lines = runner.invoke(app, ["wait", "--timeout", "0.1"]).stdout.splitlines()
-    assert len(lines) == 5 and lines[-1] == "+2 more; run: kengash status"
+    assert len(lines) == 5 and lines[-1] == "+3 more; run: kengash status"
 
 
 @pytest.mark.usefixtures("inside_registered_repo")

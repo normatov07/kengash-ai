@@ -16,6 +16,7 @@ from kengash_ai.model import (
     KengashError,
     LoopLease,
     RelayIntent,
+    SessionHold,
     SlotTable,
     TicketState,
     Trust,
@@ -103,14 +104,13 @@ def save_trust(paths: StorePaths, trust: Trust) -> None:
 
 
 def load_worker(paths: StorePaths, worker_id: str) -> WorkerRecord | None:
-    path = paths.workers / f"{worker_id}.json"
-    return _load(path, WorkerRecord) if path.exists() else None
+    """The worker's record; None when there is none (it may end while this reads it)."""
+    return _read(paths.workers / f"{worker_id}.json", WorkerRecord)
 
 
 def load_workers(paths: StorePaths) -> list[WorkerRecord]:
-    if not paths.workers.is_dir():
-        return []
-    return [_load(path, WorkerRecord) for path in sorted(paths.workers.glob("*.json"))]
+    """Every worker record that still reads; one that ended or was cut short is skipped."""
+    return _listed(paths.workers, WorkerRecord)
 
 
 def save_worker(paths: StorePaths, record: WorkerRecord) -> None:
@@ -123,12 +123,40 @@ def drop_worker(paths: StorePaths, worker_id: str) -> None:
         (paths.workers / f"{worker_id}.json").unlink(missing_ok=True)
 
 
+def load_hold(paths: StorePaths, ticket_id: str) -> SessionHold | None:
+    """The session hold on a ticket (SP23); None when there is none or it cannot be read."""
+    return _hold(paths.holds / f"{ticket_id}.json")
+
+
+def _hold(path: Path) -> SessionHold | None:
+    try:
+        return _read(path, SessionHold)
+    except (KengashError, OSError, ValueError):  # a hold nobody can read holds no ticket
+        return None
+
+
+def load_holds(paths: StorePaths) -> list[SessionHold]:
+    return _listed(paths.holds, SessionHold)
+
+
+def save_hold(paths: StorePaths, hold: SessionHold) -> None:
+    _save(paths.holds / f"{hold.ticket}.json", hold)  # atomic_write makes the file 0600
+
+
+def drop_hold(paths: StorePaths, ticket_id: str) -> bool:
+    """Remove the ticket's hold; True when there was one."""
+    try:
+        (paths.holds / f"{ticket_id}.json").unlink()
+    except FileNotFoundError:
+        return False
+    return True
+
+
 def load_viewer(paths: StorePaths, key: str) -> ViewerRecord | None:
     """A viewer tab's record (SP13); None when missing or unreadable."""
-    path = paths.viewers / f"{key}.json"
     try:
-        return _load(path, ViewerRecord) if path.exists() else None
-    except (OSError, KengashError):  # a damaged record holds no tab
+        return _read(paths.viewers / f"{key}.json", ViewerRecord)
+    except (OSError, KengashError, ValueError):  # a damaged record holds no tab
         return None
 
 
@@ -181,13 +209,7 @@ def save_ping(paths: StorePaths, ping: ConductorPing) -> None:
 
 def load_pings(paths: StorePaths) -> list[ConductorPing]:
     """Every conductor ping on record, newest first."""
-    if not paths.conductors.is_dir():
-        return []
-    pings = [
-        _load(path, ConductorPing)
-        for path in paths.conductors.glob("*.json")
-        if not path.name.startswith("cursor-")
-    ]
+    pings = _listed(paths.conductors, ConductorPing, skip="cursor-")
     return sorted(pings, key=lambda ping: ping.time, reverse=True)
 
 
@@ -199,18 +221,13 @@ def load_lease(paths: StorePaths, pid: int) -> LoopLease | None:
 def load_leases(paths: StorePaths) -> list[LoopLease]:
     """Every readable loop lease, by pid. A damaged or newer-format file is skipped: a lease
     nobody can read holds no loop, and it must not stop every loop command (SP11)."""
-    if not paths.loops.is_dir():
-        return []
-    found = [_lease(path) for path in paths.loops.glob("*.json")]
-    return sorted((lease for lease in found if lease is not None), key=lambda lease: lease.pid)
+    return sorted(_listed(paths.loops, LoopLease), key=lambda lease: lease.pid)
 
 
 def _lease(path: Path) -> LoopLease | None:
-    if not path.exists():
-        return None
     try:
-        return _load(path, LoopLease)
-    except (KengashError, OSError):
+        return _read(path, LoopLease)
+    except (KengashError, OSError, ValueError):
         return None
 
 
@@ -223,7 +240,7 @@ def drop_lease(paths: StorePaths, pid: int) -> None:
 
 
 def load_ui(paths: StorePaths) -> UiRecord | None:
-    return _load(paths.ui_file, UiRecord) if paths.ui_file.exists() else None
+    return _read(paths.ui_file, UiRecord)
 
 
 def save_ui(paths: StorePaths, record: UiRecord) -> None:
@@ -237,8 +254,7 @@ def drop_ui(paths: StorePaths) -> None:
 
 
 def load_cursor(paths: StorePaths, scope: str) -> JournalCursor | None:
-    path = paths.conductors / f"cursor-{scope}.json"
-    return _load(path, JournalCursor) if path.exists() else None
+    return _read(paths.conductors / f"cursor-{scope}.json", JournalCursor)
 
 
 def save_cursor(paths: StorePaths, scope: str, cursor: JournalCursor) -> None:
@@ -268,20 +284,51 @@ def set_pause(paths: StorePaths, slug: str | None, *, on: bool) -> None:
 def _update_worker(paths: StorePaths, worker_id: str, **changes: object) -> None:
     with _WORKER_LOCK:
         path = paths.workers / f"{worker_id}.json"
-        if not path.exists():
+        try:
+            record = _read(path, WorkerRecord)
+        except (KengashError, ValueError):  # a cut record is left for `wait` to skip
             return
-        record = _load(path, WorkerRecord).model_copy(update=changes)
-        _save(path, record)
+        if record is not None:
+            _save(path, record.model_copy(update=changes))
 
 
 def _load[M: BaseModel](path: Path, model: type[M]) -> M:
-    if not path.exists():
-        return model()
+    """The file as `model`; the model's defaults when there is no file."""
+    found = _read(path, model)
+    return model() if found is None else found
+
+
+def _read[M: BaseModel](path: Path, model: type[M]) -> M | None:
+    """The file as `model`, read once; None when it is not there, which it may stop being
+    between a check and the read (a worker ends, a hold is dropped). A damaged file raises."""
     try:
-        return model.model_validate_json(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    try:
+        return model.model_validate_json(text)
     except ValidationError as exc:
         problem = exc.errors()[0]["msg"]
         raise KengashError(f"{path}: damaged runtime file ({problem}); delete it to reset") from exc
+
+
+def _listed[M: BaseModel](folder: Path, model: type[M], *, skip: str = "") -> list[M]:
+    """Each `*.json` file of `folder` that still reads as `model`, by name; one that is gone
+    by the time it is read, or cut short, or unreadable, is skipped: a listing never fails on
+    one member (SP23 final review I8)."""
+    if not folder.is_dir():
+        return []
+    found: list[M] = []
+    for path in sorted(folder.glob("*.json")):
+        if skip and path.name.startswith(skip):
+            continue
+        try:
+            item = _read(path, model)
+        except (KengashError, OSError, ValueError):
+            continue
+        if item is not None:
+            found.append(item)
+    return found
 
 
 def _save(path: Path, data: BaseModel) -> None:

@@ -485,7 +485,7 @@ def test_approve_restarts_a_ticket_parked_at_the_cap(
 ) -> None:
     started: list[str] = []
     monkeypatch.setattr(
-        controls, "_start_worker", lambda paths, slug, ticket, steps: started.append(ticket.id)
+        controls, "start_worker", lambda paths, slug, ticket, steps: started.append(ticket.id)
     )
     doc = engine.ticket()
     doc.meta.status, doc.meta.step, doc.meta.loop, doc.meta.loop_max = (

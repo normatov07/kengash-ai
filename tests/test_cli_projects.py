@@ -21,10 +21,11 @@ def test_init_then_doctor(store_paths: StorePaths, repo: Path) -> None:
     first = runner.invoke(app, ["init", str(repo)])
     assert (first.exit_code, first.stdout) == (
         0,
-        f"initialized payments-api: {repo / '.kengash'} -> {target}\n",
+        f"initialized payments-api: {repo / '.kengash'} -> {target}\n"
+        "mode: solo (change: kengash settings set mode team, or in the UI)\n",
     )
     second = runner.invoke(app, ["init", str(repo)])
-    assert second.stdout == "ok payments-api: already initialized\n"
+    assert second.stdout == "ok payments-api: already initialized (mode: solo)\n"
     doctor = runner.invoke(app, ["doctor"])
     assert (doctor.exit_code, _problems(doctor.stdout)) == (0, "ok: 1 project\n")
     assert runner.invoke(app, ["doctor", "--quiet"]).stdout == ""

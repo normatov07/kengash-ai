@@ -8,6 +8,7 @@ from pathlib import Path
 
 AGENTS = ("claude", "codex", "agy")
 ANCESTORS = 20
+PROVIDERS = {"claude": "claude", "codex": "codex", "agy": "antigravity"}  # agent → provider
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,12 @@ def conductor() -> Conductor:
         os.environ.get("KENGASH_AGENT") or os.environ.get("HARNESS_AGENT") or detected or "unknown"
     )
     return Conductor(pid, agent, process_name(pid) or "", detected is not None)
+
+
+def provider_of(agent: str) -> str | None:
+    """The provider an agent CLI runs on (SP23): agy is antigravity; None for anything else,
+    such as a plain terminal."""
+    return PROVIDERS.get(agent)
 
 
 def process_name(pid: int) -> str | None:

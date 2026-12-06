@@ -72,6 +72,18 @@ TICKETS: list[dict[str, Any]] = [
     },
     {
         "p": 1,
+        "id": "c3d92e10",
+        "title": "Rebuild the move list only on a move",
+        "imp": "standard",
+        "status": "in_process/needs_approval",
+        "step": "review_code",
+        "loop": 3,
+        "max": 5,
+        "touches": ["web/board"],
+        "dispute": True,
+    },
+    {
+        "p": 1,
         "id": "2e19cc48",
         "title": "Empty-state copy for the board columns",
         "imp": "simple",
@@ -200,6 +212,75 @@ def commit_work(repo: Path, ticket: Any) -> None:
     git(repo, "checkout", "-q", "main")
 
 
+def demo_dispute(paths: Any, slug: str, ticket_id: str, now: Any) -> None:
+    """A thread whose finding the reviewer upheld twice over the implementer: a dispute gate."""
+    from kengash_ai.model import ThreadEntry, TicketState
+    from kengash_ai.ops import thread
+    from kengash_ai.store import runtime
+
+    rows: list[dict[str, Any]] = [
+        {
+            "kind": "finding",
+            "by": "code-reviewer (opus)",
+            "finding": "F1",
+            "severity": "high",
+            "file": "lib/game.dart",
+            "line": 120,
+            "issue": "Move list is rebuilt on every frame.",
+            "why": "60 rebuilds a second drop the phone below 30 fps.",
+            "fix": "cache moves in GameState and rebuild only on a move",
+            "status": "open",
+        },
+        {
+            "kind": "finding",
+            "by": "code-reviewer (opus)",
+            "finding": "F2",
+            "severity": "low",
+            "file": "lib/board.dart",
+            "line": 8,
+            "issue": "Unused import.",
+            "why": "It adds noise.",
+            "fix": "remove the unused import",
+            "status": "deferred",
+        },
+        {
+            "kind": "reply",
+            "by": "implementer (codex)",
+            "finding": "F1",
+            "status": "disputed",
+            "text": "rebuild is cheap, measured 0.2 ms",
+        },
+        {
+            "kind": "verdict",
+            "by": "code-reviewer (opus)",
+            "finding": "F1",
+            "status": "not_addressed",
+            "text": "profile shows 4 ms on the V2027",
+        },
+        {
+            "kind": "reply",
+            "by": "implementer (codex)",
+            "finding": "F1",
+            "status": "disputed",
+            "text": "the profile ran in debug mode",
+        },
+        {
+            "kind": "verdict",
+            "by": "code-reviewer (opus)",
+            "finding": "F1",
+            "status": "not_addressed",
+            "text": "release profile shows 3 ms",
+        },
+        {"kind": "comment", "by": "user", "text": "Keep the cache small.", "to": "implementer"},
+    ]
+    entries = [
+        ThreadEntry.model_validate({"n": n, "ts": now, "loop": 2, "step": "review_code", **row})
+        for n, row in enumerate(rows, 1)
+    ]
+    thread.add(paths, slug, ticket_id, entries)
+    runtime.save_ticket_state(paths, ticket_id, TicketState(approval="dispute"))
+
+
 def main(root: Path) -> int:
     os.environ["KENGASH_HOME"] = str(root / ".kengash")
     from kengash_ai import journal, memory
@@ -285,6 +366,8 @@ def main(root: Path) -> int:
             }
             commit_work(root / "code" / slug, ticket)
         documents.save_ticket(paths.project(slug), Doc(ticket, sections))
+        if item.get("dispute"):
+            demo_dispute(paths, slug, item["id"], updated)
         provider = item.get("provider")
         if provider:
             slots.append(

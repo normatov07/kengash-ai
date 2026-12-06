@@ -70,3 +70,11 @@ Formats are in spec §4.4.
 - One file per ticket (`tasks/<folder>/<id8>.md`) moves between `in_queue/`, `in_process/` and `done/` as its status changes.
 - Agents never edit frontmatter; `kengash` writes it.
 - `## Decisions` gathers what workers propose (at most 6) and lands in DECISIONS.md with the merge; `## Handoff` is replaced at every step; `## Check output` holds the last failing check and is cleared when checks pass; `## Log` gains one line per step and per in-step check run.
+
+## Review threads
+
+- Path: `projects/<slug>/threads/<id8>.jsonl`, one per ticket, append-only, kept after the merge (SP23).
+- Written only by `kengash`; agents read it with `kengash thread <id>` and never edit it.
+- One JSON object per line. Fields: `n` (from 1), `ts`, `kind` (`finding`, `verdict`, `reply`, `comment`, `ruling`, `event`), `by`, `loop`, `step`, `finding` (`F<n>`), `severity` (`high`, `medium`, `low` or null), `file`, `line`, `issue`, `why`, `fix`, `status`, `text`, `to`. An `event` entry's `status` is `escalated`, `parked`, `taken` or `handed_back` and its `text` the reason, redacted like every entry.
+- A finding is `open`, `fixed`, `disputed`, `resolved`, `withdrawn` or `deferred`. It starts `open` or `deferred`. An implementer reply sets `fixed` or `disputed`. A reviewer verdict sets `resolved` (addressed), `withdrawn`, or back to `open` (not addressed). A user `ruling` sets `withdrawn` or back to `open` (upheld).
+- The ticket's `## Findings` is generated from the unresolved findings.

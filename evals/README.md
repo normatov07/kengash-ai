@@ -16,7 +16,8 @@ turns:                                # what the user types; {plan} is a saved i
   - "{kg}ticket {plan}"
   - "Yes, add them."
 expect:
-  journal: [ticket.created]           # event types that must appear
+  journal: [ticket.created]           # event types that must appear; {type: step.end,
+                                      # by: session} also needs those fields ({name} filled)
   absent: [plan.rejected]             # and that must not
   plans: {count: 1, fields: {status: ticketed}}
   tickets: {min: 2}

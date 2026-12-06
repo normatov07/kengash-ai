@@ -45,7 +45,7 @@ def test_stop_without_a_worker_is_an_error(engine: Engine) -> None:
 
 def test_wait_on_an_empty_store_is_idle(store_paths: StorePaths) -> None:
     result = runner.invoke(app, ["wait", "--timeout", "1"])
-    assert (result.exit_code, result.stdout) == (0, "idle\n")
+    assert (result.exit_code, result.stdout) == (0, "scope: all (0 projects)\nidle\n")
 
 
 def test_doctor_reports_a_dead_worker(engine: Engine) -> None:

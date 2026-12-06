@@ -26,7 +26,7 @@ from kengash_ai.model import (
     UserError,
     utc_now,
 )
-from kengash_ai.ops import harvest, jobs, lifecycle, prompts, records, slots
+from kengash_ai.ops import harvest, jobs, lifecycle, prompts, records, slots, thread
 from kengash_ai.ops.workspace import resolve_slug
 from kengash_ai.store import documents
 from kengash_ai.store.ids import new_id
@@ -427,7 +427,11 @@ def move_ticket(ticket_id: str, target: str, why: str, *, project: str | None, b
         if ticket.folder is Folder.in_process and not after.startswith("in_process/"):
             stopped = jobs.end(paths, ticket.id)
             slots.release(paths, ticket.id)
+        slots.drop_hold(paths, ticket.id)  # the user's move ends a session's claim (ruling R25)
         ticket.status = after
+        if after == lifecycle.PARKED:
+            lifecycle.park(ticket)  # it gives up its mode (SP23)
+            thread.event(paths, slug, ticket, "parked", reason, by=by)
         if ticket.folder is Folder.done:
             ticket.step = None  # a done ticket runs no step; parked or requeued ones resume
         ticket.updated = utc_now()

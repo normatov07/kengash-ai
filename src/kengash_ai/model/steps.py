@@ -60,6 +60,24 @@ class Finding(_Step):
     line: NonNegativeInt
     issue: str
     fix: str
+    id: str = ""  # kengash assigns it (F<n>); agents leave it empty
+    why: str = ""
+
+
+class FindingVerdict(_Step):
+    """A reviewer's ruling on an earlier finding (SP23)."""
+
+    finding: str
+    status: Literal["addressed", "not_addressed", "withdrawn"]
+    note: str = ""
+
+
+class FindingReply(_Step):
+    """An implementer's answer to a finding: fixed it, or disputes it with a reason (SP23)."""
+
+    finding: str
+    status: Literal["fixed", "disputed"]
+    note: str = Field(min_length=1)
 
 
 class Decision(_Step):
@@ -75,6 +93,8 @@ class WorkOutput(_Step):
     summary: str
     handoff: str
     decisions: list[Decision] = Field(default_factory=list)
+    replies: list[FindingReply] = Field(default_factory=list)
+    comment: str = ""
 
 
 class Part(_Step):
@@ -100,10 +120,14 @@ class ReviewOutput(_Step):
     verdict: Literal["pass", "fail"]
     summary: str
     findings: list[Finding]
+    verdicts: list[FindingVerdict] = Field(default_factory=list)
+    comment: str = ""
 
     @model_validator(mode="after")
     def _fail_has_findings(self) -> Self:
-        if self.verdict == "fail" and not self.findings:
+        """A fail names what is wrong: a new finding, or an earlier one not addressed (SP23)."""
+        upheld = any(v.status == "not_addressed" for v in self.verdicts)
+        if self.verdict == "fail" and not self.findings and not upheld:
             raise ValueError("a failing verdict needs findings")
         return self
 
@@ -156,8 +180,30 @@ _FINDING = _strict(
         "line": {"type": "integer"},
         "issue": _TEXT,
         "fix": _TEXT,
+        "why": _TEXT,
     }
 )
+
+_VERDICTS: dict[str, Any] = {
+    "type": "array",
+    "items": _strict(
+        {
+            "finding": _TEXT,
+            "status": {"type": "string", "enum": ["addressed", "not_addressed", "withdrawn"]},
+            "note": _TEXT,
+        }
+    ),
+}
+_REPLIES: dict[str, Any] = {
+    "type": "array",
+    "items": _strict(
+        {
+            "finding": _TEXT,
+            "status": {"type": "string", "enum": ["fixed", "disputed"]},
+            "note": _TEXT,
+        }
+    ),
+}
 
 _DECISIONS: dict[str, Any] = {
     "type": "array",
@@ -166,7 +212,15 @@ _DECISIONS: dict[str, Any] = {
 
 # Strict: every field required, no extra fields, so claude, codex and agy all accept them.
 OUTPUT_SCHEMAS: dict[OutputKind, dict[str, Any]] = {
-    "work": _strict({"summary": _TEXT, "handoff": _TEXT, "decisions": _DECISIONS}),
+    "work": _strict(
+        {
+            "summary": _TEXT,
+            "handoff": _TEXT,
+            "decisions": _DECISIONS,
+            "replies": _REPLIES,
+            "comment": _TEXT,
+        }
+    ),
     "plan": _strict(
         {
             "summary": _TEXT,
@@ -185,6 +239,8 @@ OUTPUT_SCHEMAS: dict[OutputKind, dict[str, Any]] = {
                 ),
             },
             "decisions": _DECISIONS,
+            "replies": _REPLIES,
+            "comment": _TEXT,
         }
     ),
     "review": _strict(
@@ -192,6 +248,8 @@ OUTPUT_SCHEMAS: dict[OutputKind, dict[str, Any]] = {
             "verdict": {"type": "string", "enum": ["pass", "fail"]},
             "summary": _TEXT,
             "findings": {"type": "array", "items": _FINDING},
+            "verdicts": _VERDICTS,
+            "comment": _TEXT,
         }
     ),
     "compact": _strict({"text": _TEXT}),

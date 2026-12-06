@@ -22,7 +22,10 @@ def test_wait_timeout_prints_progress(busy: Engine) -> None:
     runner.invoke(app, ["wait", "--timeout", "0.1"])  # sets the cursor
     result = runner.invoke(app, ["wait", "--timeout", "0.3"])
     assert result.exit_code == 3
-    assert result.stdout.startswith(f"{busy.ticket_id} implement→antigravity/flash 12m · active ")
+    assert result.stdout.splitlines()[0] == "scope: payments-api"
+    assert result.stdout.splitlines()[1].startswith(
+        f"{busy.ticket_id} implement→antigravity/flash 12m · active "
+    )
     assert "wait timed out after 0.3 s" in result.stderr
 
 
@@ -32,7 +35,8 @@ def test_wait_defaults_to_five_minutes() -> None:
 
 def test_ps_lines_and_line_mode(busy: Engine) -> None:
     lines = runner.invoke(app, ["ps"]).stdout.splitlines()
-    assert len(lines) == 1 and lines[0].startswith(f"{busy.ticket_id} implement→antigravity/flash")
+    assert len(lines) == 2 and lines[0] == "scope: payments-api"
+    assert lines[1].startswith(f"{busy.ticket_id} implement→antigravity/flash")
     short = runner.invoke(app, ["ps", "--line"]).stdout
     assert short == (
         f"kg: 1 running · {busy.ticket_id} implement→antigravity 12m "
@@ -47,7 +51,7 @@ def test_ps_nothing_running(engine: Engine, monkeypatch: pytest.MonkeyPatch) -> 
     doc = engine.ticket()
     doc.meta.status = "in_process/awaiting_merge"
     documents.save_ticket(engine.paths.project(engine.slug), doc)
-    assert runner.invoke(app, ["ps"]).stdout == "nothing running\n"
+    assert runner.invoke(app, ["ps"]).stdout == "scope: payments-api\nnothing running\n"
     assert runner.invoke(app, ["ps", "--line"]).stdout == "kg: nothing running\n"
 
 
@@ -96,7 +100,8 @@ def test_watch_once_prints_the_board(busy: Engine) -> None:
     result = runner.invoke(app, ["watch", "--once"])
     assert result.exit_code == 0
     lines = result.stdout.splitlines()
-    assert lines[0] == "loops: no loop running" and lines[2] == "running:"
-    assert lines[3].startswith(f"  {busy.ticket_id} payments-api implement→antigravity/flash 12m")
+    assert lines[:2] == ["scope: payments-api", "loops: no loop running"]
+    assert lines[3] == "running:"
+    assert lines[4].startswith(f"  {busy.ticket_id} payments-api implement→antigravity/flash 12m")
     data = json.loads(runner.invoke(app, ["watch", "--json"]).stdout)
     assert data["workers"][0]["id"] == busy.ticket_id and data["total"][1] == 8

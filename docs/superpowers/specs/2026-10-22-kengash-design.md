@@ -100,6 +100,7 @@ $HARNESS_HOME (default ~/.harness, mode 0700, a git repo)
 │   ├── roles/<role>/SKILL.md        the user's role skills for this project
 │   ├── memory -> ../../memory       directory symlink
 │   ├── plans/<id8>.md
+│   ├── threads/<id8>.jsonl          review thread per ticket, append-only, kept after merge (SP23)
 │   └── tasks/{in_queue,in_process,done}/<id8>.md
 ├── journal/YYYY-MM-DD.jsonl         events (§6.1)
 ├── worktrees/<slug>/hrn-<id8>/      ticket worktrees                          (git-ignored)
@@ -195,6 +196,7 @@ tokens_max:                     # empty = tokens.per_ticket_max; approvals raise
 depends_on: [a91b3d07]
 touches: [services/webhooks]    # repo path prefixes; empty = whole repo; a planner's `files` narrow them (SP16)
 tags: [payments, security]
+mode: team                      # solo | lead | team; set at first claim, kept until merge or park (SP23)
 branch: hrn/7b55e0c1
 sessions:
   implementer: {provider: codex, model: default, id: 019a…}
@@ -205,7 +207,7 @@ updated: 2026-10-22T12:05:00Z
 ## Scope          what this slice delivers, end to end
 ## Acceptance     - [ ] checkable criteria
 ## Handoff        latest step's notes for the next agent; replaced each step; at most 40 lines (SP22; was 15)
-## Findings       open review findings: severity · file:line · issue · fix
+## Findings       generated from the thread's unresolved findings: F<n> · severity · file:line · issue · why: … · fix: … · state (SP23); a check or merge failure: severity · file:line · issue · fix
 ## Decisions      lasting choices workers proposed: `- <decision>. why: … rejected: ….`; at most 6; recorded in DECISIONS.md when the ticket merges (SP16)
 ## Check output   the last failing check's digest (headline, fenced excerpt); cleared when checks pass; at most 62 lines (SP15)
 ## Log            one line per step: time · step · role · provider/model · verdict · tokens
@@ -323,6 +325,8 @@ status.names: {plan: under_planning, review_plan: under_plan_review, implement: 
                review_code: under_review, security: under_security_review, run_tests: under_test,
                docs: under_docs, approve: needs_approval}
 
+# SP23: solo | lead | team; who runs editing steps (§6); old projects without it read as team
+mode: team                    # the seeded default for new projects is solo
 # merge: ask | auto | branch
 merge.mode: auto              # ask: the user merges each ticket (SP16 changed the default)
 ```
@@ -376,6 +380,29 @@ Projects and worktrees (SP14): a folder inside a git worktree of a registered re
 
 Viewer tabs (SP13 spec §3): starting a ticket's worker (`run`, an approval, `resume`) opens a tab running `kengash logs <id> --watch`, and a new loop lease opens one running `kengash watch`, in Orca, tmux, gnome-terminal or `watch.terminal`; one tab per key (`runtime/viewers`); `run`, `approve` and `loop claim` end their line with `(watch: <tab or command>)`; `ticket attach --tab` opens a role's session in a tab while no worker drives it. A gate event (`ticket.needs_approval`, `stalled`, `failed`, `awaiting_merge`) or `plan.reviewed` sends one desktop notification from `records.record` (`watch.notify`). `KENGASH_WATCH=off` turns tabs and notifications off.
 
+Run modes (SP23 spec §6.1): `mode` is solo, lead or team and decides who runs each step kind.
+
+| Step kind | solo | lead | team |
+|---|---|---|---|
+| read, edit (plan, implement, custom) | the conductor session, one ticket at a time | a helper subagent per ticket | a detached worker |
+| review (review_plan, review_code, security, custom review) | a detached worker in the reviewer's own session | same | same |
+| shell, checks | kengash | kengash | kengash |
+
+A ticket records its mode at first claim; one a worker runs with no mode (claimed before SP23) records `team`, and one approved out of a park records the scope's mode then, its re-claim. `kengash take <id>` claims a solo or lead ticket for the session and prints the step prompt, the role skill to load (`kengash skills show --role <skill>`, which prints a role skill as a worker gets it) and a claim key; `kengash take` with no id takes the first one `next` offers that no live session holds and prints its scope line first. A ticket a live session holds, under any pid (a lead's helpers share the lead's), is taken again only with `kengash take <id> --claim <key>` by its holder or `--take-over`; the session does the work, then `kengash done <id> --claim <key>` validates its reply at once (claim, schema, a reply to every open finding), saves it, hands checks, commit and the next step to a detached `kengash worker done <id>` job and returns "submitted; run: kengash wait"; a check failure or a refused commit while check turns remain (one budget, `checks.turns`) sends the ticket back to `in_process/session` with a `ticket.session` event naming why, and a refused commit after them fails the ticket (`commit refused: <last hook line>`); a held slot whose process is gone counts for nothing; a park, a move or a failure (a dead `done` job included) ends the hold and frees its slot, so `run`, a bare `take` and the UI's Run start the ticket again (ruling R25); `kengash release <id> --claim <key>` hands it back. `kengash thread <id> [--open] [--json]` prints the review thread and `kengash comment <id> [--to <role>] TEXT` adds a user comment for the next session of that role (SP23 spec §6.7). `kengash run <id>` on a solo or lead ticket makes it `team` and says so (`<id> mode: team (was solo; …)`). The thread gets an `event` entry when a ticket escalates to a fresh session, is parked, is taken by a session or is handed back to one, its text the reason.
+
+Scope (SP23 spec §6.8): `next`, `run`, `take`, `wait`, `status`, `ps`, `watch`, `stats` and `loop claim|release|status` take their scope from the folder.
+
+| Where a command runs | Scope |
+|---|---|
+| Inside a registered repo, a subfolder, or one of its worktrees | that project |
+| Anywhere else | every project |
+| `-p <name or folder>` | that project |
+| `--all` / `-A` | every project, even inside one |
+
+The first output line is `scope: <slug>` or `scope: all (N projects)`. Commands that change one project's records (`plan`, `ticket add`, `settings set`, `memory add` without `--global`) still need one project (exit 4 elsewhere).
+
+Loop leases are per project (SP23 spec §6.9): claiming a scope takes each free project in it and prints the ones skipped with their holder; `--take-over` works per project; a global loop and a project loop run side by side. A lease written before SP23 with no project covers every project until it goes stale. A detected conductor that holds a lease keeps its scope when no flag names one: a plain `wait`, `next` or bare `take` covers the lease's projects wherever it runs (a session in a ticket's worktree included), so the folder never narrows a loop; an explicit `-p` or `--all` is the user's word and claims or extends the lease for that scope as before, LoopBusy included (ruling R24). Display-only commands (`status`, `ps`, `watch`, `stats`, `loop status`) keep the folder's scope.
+
 Loop leases (SP11 spec §4): `runtime/loops/<pid>.json` records the conductor running a loop over one project or every project. A lease is live while its process runs under the same name and was seen within an hour; `wait` and `next` refresh it. `kengash loop claim` and a detected agent's `wait` take a lease, refused with exit 6 while another conductor's live lease overlaps the scope (every project overlaps any project) unless `--take-over`. `kengash loop release` refuses while `next` would list runnable tickets in the lease's scope, or while its ready tickets wait for a slot a live worker holds, so tickets added while a loop winds down are never left unrun. `wait` folds `queued` events into one line and is not `idle` while ready tickets wait on a held slot.
 
 ### 6.1 Journal events
@@ -386,7 +413,7 @@ One JSON object per line in `journal/YYYY-MM-DD.jsonl`:
 {"ts":"2026-10-22T12:04:11Z","type":"step.end","project":"payments-api","ticket":"4f2a1b7c","step":"implement","role":"implementer","provider":"codex","model":"default","session":"019a…","loop":2,"verdict":"pass","tokens":{"in":12000,"out":3400,"cache_read":80000},"duration_s":252,"files":3,"added":128,"removed":14,"commit":"abc1234"}
 ```
 
-Types: `plan.created`, `plan.saved`, `plan.reviewed`, `plan.approved`, `plan.rejected`, `ticket.created`, `ticket.claimed`, `step.start`, `step.end`, `ticket.recirculated`, `ticket.needs_approval`, `ticket.approved`, `ticket.stalled`, `ticket.failed`, `ticket.awaiting_merge`, `ticket.merged`, `ticket.moved`, `ticket.updated`, `ticket.paused`, `ticket.resumed`, `ticket.stopped`, `memory.write`, `memory.compacted`, `session.created`, `session.resumed`, `worker.started`, `worker.exited`, `settings.changed`, `link.broken`, `link.repaired`, `link.adopted`, `loop.started`, `loop.ended` (reason `released`, `taken_over` or `gone`; SP11), `project.forgotten` (SP14), `checks.end` (`step`, `turn`, `verdict` pass, fail, timeout or error, `summary`, `duration_s`, `log`; SP15; step `merge` for the recheck of a moved base, SP16), `ticket.waiting` (`step`, `holder`, `reason`: a job waits for another ticket's paths; SP16), `ticket.merging` (every step passed under `merge.mode: auto` and kengash merges; not a gate; SP16). Secrets are redacted before writing.
+Types: `plan.created`, `plan.saved`, `plan.reviewed`, `plan.approved`, `plan.rejected`, `ticket.created`, `ticket.claimed`, `step.start`, `step.end`, `ticket.recirculated`, `ticket.needs_approval`, `ticket.approved`, `ticket.stalled`, `ticket.failed`, `ticket.awaiting_merge`, `ticket.merged`, `ticket.moved`, `ticket.updated`, `ticket.paused`, `ticket.resumed`, `ticket.stopped`, `memory.write`, `memory.compacted`, `session.created`, `session.resumed`, `worker.started`, `worker.exited`, `settings.changed`, `link.broken`, `link.repaired`, `link.adopted`, `loop.started`, `loop.ended` (reason `released`, `taken_over` or `gone`; SP11), `project.forgotten` (SP14), `checks.end` (`step`, `turn`, `verdict` pass, fail, timeout or error, `summary`, `duration_s`, `log`; SP15; step `merge` for the recheck of a moved base, SP16), `ticket.waiting` (`step`, `holder`, `reason`: a job waits for another ticket's paths; SP16), `ticket.merging` (every step passed under `merge.mode: auto` and kengash merges; not a gate; SP16), `ticket.session` (a solo or lead ticket was taken, finished or released by a session; SP23), `thread.comment` (a user or agent comment on a ticket's thread; SP23), `ticket.disputed` (a finding disputed twice and upheld: a gate with both sides quoted; SP23). Secrets are redacted before writing.
 
 ## 7. Workers and provider adapters
 
@@ -402,6 +429,8 @@ A worker runs one job: a ticket's steps, a plan review, or a memory compaction. 
 6. After an editing step whose workflow has a check step after it: kengash runs `test_cmd` and `lint_cmd` in the worktree; while they fail and `checks.turns` remain, it resumes the step's session with the failing command's digest, then checks again (no loop added; an error in a fix turn keeps the last valid reply; a park request, a moved ticket or a `BLOCKED:` reply ends them; files the checks leave untracked are removed; SP15). Then: if the agent committed, `git reset --soft <start>`; harness commits all changes with trailers. A shell `run_tests` on the commit those checks passed on, with a clean worktree, passes from them without running.
 7. Routes (pass → next step; fail → `on_fail` target with loop + 1) and releases the slot.
 8. At a gate or at the end: sets the status, emits the event, exits.
+
+SP23: a ticket in solo or lead mode halts at `in_process/session` before a read or edit step; the worker exits and a session takes the step with `kengash take` (§6). Review, shell and check steps still run here.
 
 The worker heartbeats every 15 seconds. With no heartbeat for 2 minutes, the dead-worker check (part of `harness doctor`, and also run inside `next` and `wait`) marks the ticket `failed` with "worker died"; `harness run <id>` resumes it, and its sessions resume by id.
 
@@ -493,7 +522,7 @@ super-harness/
 ```
 
 - `uv tool install super-harness && harness skills install --agent claude,codex,antigravity [--global]`, with no Node needed.
-- Claude Code's plugin marketplace (`/plugin install kengash@kengash-ai`), for auto-update. `kengash skills install` writes the plugin into `.claude/skills/kengash/` for Claude Code, runs `agy plugin install` for Antigravity and copies `kengash-<name>` skills for Codex (SP10 spec §3.2).
+- Claude Code's plugin marketplace (`/plugin install kengash@kengash-ai`), for auto-update. `kengash skills install` writes the plugin into `.claude/skills/kengash/` for Claude Code, runs `agy plugin install` for Antigravity and copies `kengash-<name>` skills for Codex (SP10 spec §3.2). With `--global` it also grants Claude Code the worktrees folder: the folder, the session's own commands (`Bash(kengash take:*)`, `done`, `wait` and the rest of SP23 spec §6.3's list) and `Edit(//<abs worktrees>/**)`, so edits are pre-approved inside `~/.kengash/worktrees` only and every other kengash verb asks the user; it removes an earlier SP23 build's `Bash(kengash:*)` rule and no other.
 
 ## 9. UI
 

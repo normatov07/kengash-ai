@@ -22,6 +22,7 @@ from kengash_ai.model import (
     Ticket,
 )
 from kengash_ai.ops import skills
+from kengash_ai.ops.thread import LINE
 from kengash_ai.store.paths import StorePaths
 from kengash_ai.store.redact import redact
 
@@ -289,9 +290,13 @@ def new_prompt(
     feedback: Feedback = NO_FEEDBACK,
     memory: str = "",
     review: bool | None = None,
+    thread: str = "",
+    prior_attempts: int = 0,
 ) -> str:
     """A new session's prompt: who it is, the step, the memory digest, and the ticket inline;
-    `instruction` defaults to the built-in step's."""
+    `instruction` defaults to the built-in step's. `thread` (the review thread's open and new
+    entries) stands in for the Findings it generated (SP23); `prior_attempts` opens an
+    escalation round's prompt."""
     head = (
         f'You are the {role} for ticket {ticket.id} "{ticket.title}", '
         f"loop {ticket.loop} of {ticket.loop_max}, step {step}."
@@ -303,7 +308,7 @@ def new_prompt(
         ("Acceptance", sections.get("Acceptance", "")),
         ("Handoff", sections.get("Handoff", "")),
         _decisions_block(sections, review=kind(step) == "review" if review is None else review),
-        ("Findings", sections.get("Findings", "")),
+        _findings_block(sections, thread),
         *_check_blocks(sections, feedback),
         ("Diff stat", diff_stat),
         ("If you delegate", DELEGATION),
@@ -311,7 +316,8 @@ def new_prompt(
     told = INSTRUCTIONS.get(step, "") if instruction is None else instruction
     if step == "implement" and not sections.get("Handoff", "").strip():
         told = f"{told}\n{PLAN_FIRST}"
-    lines = [head, told, *([feedback.sent_back] if feedback.sent_back else [])]
+    before = [PRIOR_ATTEMPTS.format(n=prior_attempts, id=ticket.id)] if prior_attempts > 0 else []
+    lines = [*before, head, told, *([feedback.sent_back] if feedback.sent_back else [])]
     return _join("\n".join(lines), blocks, REPLY)
 
 
@@ -325,11 +331,15 @@ def resumed_prompt(
     review: bool | None = None,
     feedback: Feedback = NO_FEEDBACK,
     changed: Sequence[str] = (),
+    thread: str = "",
+    review_scope: Sequence[str] | None = None,
 ) -> str:
     """A resumed session's prompt: the step, plus Findings to fix or a Handoff to review;
     `instruction` and `review` default to the built-in step's. A step sent back says why in
     place of its instruction; the user's answer follows the instruction. `changed` names the
-    files that moved since this session last spoke (SP17 spec §3.8)."""
+    files that moved since this session last spoke (SP17 spec §3.8). `thread` stands in for
+    the Findings it generated, and a review sees it too; `review_scope` (a re-review) names
+    the files new blocking findings may be in (SP23)."""
     told = INSTRUCTIONS.get(step, "") if instruction is None else instruction
     if feedback.sent_back and not feedback.user:
         head = f"Loop {ticket.loop}, step {step}: {feedback.sent_back}"
@@ -337,16 +347,61 @@ def resumed_prompt(
         head = f"Loop {ticket.loop}, step {step}: {told}"
         if feedback.sent_back:
             head = f"{head}\n{feedback.sent_back}"
+    if review_scope is not None:
+        head = f"{head}\n{scope_line(review_scope)}"
     if review if review is not None else kind(step) == "review":
         blocks = [
             ("Handoff", sections.get("Handoff", "")),
             _decisions_block(sections, review=True),
+            ("Findings", thread),
             ("Diff stat", diff_stat),
         ]
         blocks += _check_blocks(sections, feedback)
     else:
-        blocks = [("Findings", sections.get("Findings", "")), *_check_blocks(sections, feedback)]
+        blocks = [_findings_block(sections, thread), *_check_blocks(sections, feedback)]
     return _join(head, [("Changed since your last turn", changed_block(changed)), *blocks], None)
+
+
+PRIOR_ATTEMPTS = (
+    "A prior implementer attempted this {n} times; you own it now. "
+    "Run `kengash thread {id}` for what was tried."
+)
+REVIEW_SCOPE = (
+    "Review scope: give a verdict on every open finding; raise new blocking findings only "
+    "in these files, or as high:"
+)
+ANSWER_PROMPT = "Answer every open finding before you finish: {ids}."
+WHOLE_REPLY = (
+    "Send your whole reply again: everything your last reply held (every finding, verdict and "
+    "reply, the handoff and decisions) and what it was missing."
+)
+WEAK_PROMPT = "Rewrite these blocking findings: {findings}."
+
+
+def scope_line(files: Sequence[str]) -> str:
+    """What a re-review may raise new blocking findings on: the files of the fix (SP23)."""
+    shown = list(files[:CHANGED_SHOWN])
+    if len(files) > CHANGED_SHOWN:
+        shown.append(f"and {len(files) - CHANGED_SHOWN} more")
+    return f"{REVIEW_SCOPE} {', '.join(shown) or 'none (no file changed)'}"
+
+
+def answer_prompt(ids: Sequence[str]) -> str:
+    return ANSWER_PROMPT.format(ids=", ".join(ids))
+
+
+def weak_prompt(lines: Sequence[str]) -> str:
+    return WEAK_PROMPT.format(findings="; ".join(lines))
+
+
+def _findings_block(sections: Mapping[str, str], thread: str) -> tuple[str, str]:
+    """The thread in place of the Findings lines it generated; what a check or a merge wrote
+    there stays (SP23)."""
+    text = sections.get("Findings", "")
+    if not thread:
+        return ("Findings", text)
+    others = [line for line in text.splitlines() if line.strip() and not LINE.match(line)]
+    return ("Findings", "\n\n".join([thread, *(["\n".join(others)] if others else [])]))
 
 
 CHANGED_SHOWN = 40

@@ -2,15 +2,17 @@
 
 import os
 import subprocess
-from datetime import timedelta
+from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from conftest import Events
 
-from kengash_ai.model import LoopBusy, LoopLease, utc_now
+from kengash_ai.model import LoopBusy, LoopLease, ProjectEntry, Registry, utc_now
 from kengash_ai.ops import leases
 from kengash_ai.ops.conductors import Conductor, process_name
 from kengash_ai.store import StorePaths, runtime
+from kengash_ai.store.registry import save_registry
 
 
 def _me(pid: int, agent: str = "claude") -> Conductor:
@@ -41,16 +43,21 @@ def _loop_events(journal_events: Events) -> list[tuple[str, str | None, str | No
     ]
 
 
-def test_overlaps() -> None:
-    assert leases.overlaps(None, "a") and leases.overlaps("a", None) and leases.overlaps("a", "a")
-    assert leases.overlaps(None, None)
-    assert not leases.overlaps("a", "b")
+@pytest.fixture(autouse=True)
+def _projects(store_paths: StorePaths) -> None:
+    registry = Registry(
+        projects={
+            slug: ProjectEntry(path=Path("/nowhere") / slug, added=date.today())
+            for slug in ("app", "billing")
+        }
+    )
+    save_registry(store_paths, registry)
 
 
 def test_claim_a_free_scope_journals_started(
     store_paths: StorePaths, journal_events: Events
 ) -> None:
-    assert leases.claim(store_paths, "app", ME) is True
+    assert leases.claim(store_paths, "app", ME).new is True
     lease = runtime.load_lease(store_paths, ME.pid)
     assert lease is not None and (lease.project, lease.agent) == ("app", "claude")
     assert _loop_events(journal_events) == [("loop.started", "app", None)]
@@ -62,11 +69,11 @@ def test_claim_by_the_same_conductor_refreshes_and_rescopes(
     _hold(store_paths, ME, "app", age_s=600)
     before = runtime.load_lease(store_paths, ME.pid)
     assert before is not None
-    assert leases.claim(store_paths, "app", ME) is False  # same scope: a refresh
+    assert leases.claim(store_paths, "app", ME).new is False  # same scope: a refresh
     after = runtime.load_lease(store_paths, ME.pid)
     assert after is not None and after.started == before.started and after.seen > before.seen
     assert _loop_events(journal_events) == []
-    assert leases.claim(store_paths, None, ME) is True  # rescoped to every project
+    assert leases.claim(store_paths, None, ME).new is True  # rescoped to every project
     assert _loop_events(journal_events) == [("loop.started", None, None)]
 
 
@@ -83,7 +90,7 @@ def test_another_live_lease_on_the_same_project_is_busy(store_paths: StorePaths)
 
 
 def test_a_loop_on_every_project_blocks_any_project(store_paths: StorePaths) -> None:
-    _hold(store_paths, OTHER, None)
+    _hold(store_paths, OTHER, None)  # a lease from before SP23: no `projects`
     with pytest.raises(LoopBusy, match="on all projects, seen just now"):
         leases.claim(store_paths, "app", ME)
     with pytest.raises(LoopBusy):
@@ -92,7 +99,7 @@ def test_a_loop_on_every_project_blocks_any_project(store_paths: StorePaths) -> 
 
 def test_claims_on_different_projects_coexist(store_paths: StorePaths) -> None:
     _hold(store_paths, OTHER, "billing")
-    assert leases.claim(store_paths, "app", ME) is True
+    assert leases.claim(store_paths, "app", ME).new is True
     leases.check(store_paths, "app", ME)  # no error
     assert {lease.pid for lease in leases.live(store_paths)} == {ME.pid, OTHER.pid}
 
@@ -104,7 +111,7 @@ def test_stale_and_dead_leases_are_claimed_and_journaled_gone(
     dead = _dead_pid()
     runtime.save_lease(store_paths, LoopLease(pid=dead, agent="agy", command="agy", project=None))
     assert leases.live(store_paths) == []
-    assert leases.claim(store_paths, "app", ME) is True
+    assert leases.claim(store_paths, "app", ME).new is True
     assert [lease.pid for lease in runtime.load_leases(store_paths)] == [ME.pid]
     found = _loop_events(journal_events)
     assert found[-1] == ("loop.started", "app", None)
@@ -120,12 +127,12 @@ def test_a_reused_pid_is_not_live(store_paths: StorePaths) -> None:
         LoopLease(pid=OTHER.pid, agent="claude", command="not-this-program", project="app"),
     )
     assert leases.live(store_paths) == []
-    assert leases.claim(store_paths, "app", ME) is True
+    assert leases.claim(store_paths, "app", ME).new is True
 
 
 def test_take_over_journals_taken_over(store_paths: StorePaths, journal_events: Events) -> None:
     _hold(store_paths, OTHER, None)
-    assert leases.claim(store_paths, "app", ME, take_over=True) is True
+    assert leases.claim(store_paths, "app", ME, take_over=True).new is True
     assert [lease.pid for lease in runtime.load_leases(store_paths)] == [ME.pid]
     assert _loop_events(journal_events) == [
         ("loop.ended", None, "taken_over"),
@@ -159,7 +166,7 @@ def test_a_reused_own_pid_journals_the_old_lease_gone(
     runtime.save_lease(
         store_paths, LoopLease(pid=ME.pid, agent="agy", command="not-this-program", project="app")
     )
-    assert leases.claim(store_paths, "app", ME) is True
+    assert leases.claim(store_paths, "app", ME).new is True
     assert _loop_events(journal_events) == [
         ("loop.ended", "app", "gone"),
         ("loop.started", "app", None),
@@ -172,4 +179,4 @@ def test_a_damaged_lease_file_is_not_live_and_blocks_nothing(store_paths: StoreP
     (store_paths.loops / "999.json").write_text("{not json", encoding="utf-8")
     assert [lease.pid for lease in runtime.load_leases(store_paths)] == [OTHER.pid]
     assert runtime.load_lease(store_paths, 999) is None
-    assert leases.claim(store_paths, "app", ME) is True
+    assert leases.claim(store_paths, "app", ME).new is True

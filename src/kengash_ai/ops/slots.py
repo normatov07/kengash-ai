@@ -2,7 +2,8 @@
 and workers take freed slots in arrival order."""
 
 from kengash_ai import scheduler, settings
-from kengash_ai.model import SlotEntry, UserError
+from kengash_ai.model import SlotEntry, SlotTable, UserError
+from kengash_ai.ops import lifecycle
 from kengash_ai.store import runtime
 from kengash_ai.store.locks import locked
 from kengash_ai.store.paths import StorePaths
@@ -32,6 +33,12 @@ def occupied(paths: StorePaths, *, exclude: str | None = None) -> list[scheduler
     ]
 
 
+def gone(entry: SlotEntry) -> bool:
+    """True when the process that holds `entry` has exited, such as a session that died
+    (SP23); pid 0, a worker yet to start, never is."""
+    return entry.pid != 0 and not lifecycle.pid_alive(entry.pid)
+
+
 def queue_slot(paths: StorePaths, entry: SlotEntry) -> None:
     """Queue a slot for `entry.ticket` unless it already holds or waits for one."""
     with locked(paths.locks / "slots.lock"):
@@ -46,7 +53,7 @@ def reserve(paths: StorePaths, entry: SlotEntry) -> bool:
     """Queue `entry` when one more session fits beside every held and queued one (a claim's
     check and queueing happen under one lock, so two conductors cannot overbook)."""
     with locked(paths.locks / "slots.lock"):
-        table = runtime.load_slots(paths)
+        table = _live(paths)
         others = [s for s in (*table.held, *table.waiting) if s.ticket != entry.ticket]
         used = [scheduler.Held(slot.project, slot.provider) for slot in others]
         machine, projects = limits(paths)
@@ -65,7 +72,7 @@ def acquire(paths: StorePaths, entry: SlotEntry) -> bool:
     that fits the limits has been granted first.
     """
     with locked(paths.locks / "slots.lock"):
-        table = runtime.load_slots(paths)
+        table = _live(paths)
         if any(slot.ticket == entry.ticket for slot in table.held):
             return True
         place = next((i for i, w in enumerate(table.waiting) if w.ticket == entry.ticket), None)
@@ -97,6 +104,26 @@ def release(paths: StorePaths, ticket_id: str) -> None:
         waiting = [slot for slot in table.waiting if slot.ticket != ticket_id]
         if (len(held), len(waiting)) != (len(table.held), len(table.waiting)):
             runtime.save_slots(paths, table.model_copy(update={"held": held, "waiting": waiting}))
+
+
+def drop_hold(paths: StorePaths, ticket_id: str) -> None:
+    """The ticket left its session's step (parked, moved or failed): the session's hold on it
+    goes, and with it the slot it held (ruling R25), so `run`, a bare `take` and the UI's Run
+    can start it again."""
+    if runtime.drop_hold(paths, ticket_id):
+        release(paths, ticket_id)
+
+
+def _live(paths: StorePaths) -> SlotTable:
+    """The slot table without held slots whose process is gone, saved when one went (the
+    caller holds the slots lock): nothing else frees a dead session's slot."""
+    table = runtime.load_slots(paths)
+    held = [slot for slot in table.held if not gone(slot)]
+    if len(held) == len(table.held):
+        return table
+    table = table.model_copy(update={"held": held})
+    runtime.save_slots(paths, table)
+    return table
 
 
 def _limits(paths: StorePaths, slug: str | None) -> scheduler.Limits:

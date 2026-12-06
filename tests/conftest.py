@@ -55,6 +55,8 @@ def _hermetic_store(
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setattr(skills, "home_folder", lambda: home)
     monkeypatch.setattr(harvest, "_start", lambda paths: None)  # no test starts a real job
+    # the folder grant (SP23) is not a test's business unless it asks: test_sp23_grant.py
+    monkeypatch.setattr(skills, "grant_missing", lambda agent, *, home=None, project=None: None)
 
 
 @pytest.fixture
@@ -98,8 +100,9 @@ def make_ticket() -> Callable[..., Doc[Ticket]]:
 
 @pytest.fixture
 def registered_repo(store_paths: StorePaths, repo: Path) -> Path:
-    """`repo`, registered in the test store as payments-api."""
-    projects.init_project(repo)
+    """`repo`, registered in the test store as payments-api, in team mode: the engine's tests
+    drive workers; SP23's mode tests set their own mode."""
+    projects.init_project(repo, mode="team")
     return repo
 
 

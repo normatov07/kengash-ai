@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from importlib import resources
@@ -137,6 +138,21 @@ def show(name: str, *, agent: str, cli_name: str) -> str:
         if path.startswith("references/"):
             parts.append(f"\n## {path}\n\n{files[path].decode('utf-8', errors='replace')}")
     return "".join(parts)
+
+
+def show_role(name: str, project: str | None) -> str:
+    """A role skill's body for a session that runs the role itself (SP23 spec §6.3): the
+    project's, the defaults' or the package's, as a worker gets it."""
+    paths = StorePaths.default()
+    path = role_file(paths, project, name)
+    if path is None:
+        known = ", ".join(skill for skill, _ in role_skills(paths, project))
+        raise UserError(f"unknown role skill: {name}; known: {known}")
+    text = path.read_text(encoding="utf-8")
+    try:
+        return split_frontmatter(text)[1].lstrip()
+    except UserError:
+        return text  # a hand-written file without frontmatter
 
 
 def spelling_for(agent: str) -> str | None:
@@ -376,6 +392,178 @@ def install_hooks(settings_path: Path, cli_name: str = CLI) -> str:
     return f"chat capture: added {' and '.join(HOOK_EVENTS)} hooks to {settings_path}"
 
 
+# The commands a solo or lead session runs on its normal path (the user's ruling on SP23
+# review I1): one prefix rule each, so every other verb (settings set, approve, merge,
+# memory add, init, skills install, agent, workflow, plan and ticket commands) still asks.
+SESSION_VERBS = (
+    "take",
+    "done",
+    "release",
+    "next",
+    "wait",
+    "status",
+    "ps",
+    "thread",
+    "comment",
+    "run",
+    "loop",
+    "skills show",
+    "doctor",
+    "context",
+    "logs",  # `kengash logs <id> -f` watches a worker when no terminal tab opens
+)
+SESSION_ALLOW = (*(f"Bash(kengash {verb}:*)" for verb in SESSION_VERBS), "Bash(kengash --version)")
+TAKE_ALLOW = "Bash(kengash take:*)"
+BROAD_ALLOW = "Bash(kengash:*)"  # an earlier SP23 build's rule; `install_grant` replaces it
+GRANT_MISSING = (
+    "Claude Code cannot edit kengash worktrees without asking; run: kengash skills install --global"
+)
+
+
+def _codex_config(root: Path) -> Path:
+    return root / ".codex" / "config.toml"
+
+
+def _worktrees() -> Path:
+    return StorePaths.default().worktrees
+
+
+def edit_rule(folder: Path) -> str:
+    """The Claude Code rule that pre-approves edits (Write included) inside `folder`; `//`
+    marks an absolute path."""
+    return f"Edit(/{folder.absolute()}/**)"
+
+
+def install_grant(settings_path: Path, worktrees: Path) -> str:
+    """Let Claude Code work kengash tickets unasked (SP23 spec §6.3): add the folder to
+    `permissions.additionalDirectories`, and the session's commands (`SESSION_ALLOW`) and
+    the worktrees' `edit_rule` to `permissions.allow`, after the user's own rules, which keep
+    their order. The run that adds the session rules removes `Bash(kengash:*)`, exactly that
+    string (an earlier SP23 build wrote it), and says so; one the user adds back later stays.
+    A note, or "" when all was there. An unreadable file is left alone."""
+    unread = f"{settings_path} could not be read, so the worktrees folder is not granted"
+    try:
+        text = settings_path.read_text(encoding="utf-8") if settings_path.exists() else "{}"
+        data = json.loads(text)
+    except (OSError, ValueError):
+        return unread
+    if not isinstance(data, dict) or not isinstance(data.get("permissions", {}), dict):
+        return unread
+    permissions = data.setdefault("permissions", {})
+    wanted = {
+        "additionalDirectories": [str(worktrees)],
+        "allow": [*SESSION_ALLOW, edit_rule(worktrees)],
+    }
+    if not all(isinstance(permissions.get(key, []), list) for key in wanted):
+        return unread
+    allow = permissions.setdefault("allow", [])
+    removed = BROAD_ALLOW in allow and any(rule not in allow for rule in SESSION_ALLOW)
+    if removed:  # the migration run: the session rules replace the broad one
+        allow[:] = [rule for rule in allow if rule != BROAD_ALLOW]
+    added = False
+    for key, values in wanted.items():
+        entries = permissions.setdefault(key, [])
+        for value in values:
+            if value not in entries:
+                entries.append(value)
+                added = True
+    if not (added or removed):
+        return ""
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(settings_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    note = (
+        f"worktrees: granted {worktrees}, edits inside it and the session's kengash commands "
+        f"(take, done, wait and the rest) in {settings_path}; other kengash commands still ask"
+    )
+    if removed:
+        note += f"; removed {BROAD_ALLOW}, which an earlier build added; your other rules stay"
+    return note
+
+
+def codex_grant(config_path: Path, worktrees: Path) -> str:
+    """Let Codex write in kengash worktrees: append a `[sandbox_workspace_write]` table to an
+    existing `config.toml`; when that key or table is there, the line to add by hand; "" with
+    no file or when it is granted. A file that cannot be read or parsed is left alone."""
+    if not config_path.is_file():
+        return ""
+    try:
+        text = config_path.read_text(encoding="utf-8")
+        parsed = tomllib.loads(text)
+    except (OSError, ValueError):  # UnicodeDecodeError and TOMLDecodeError are ValueErrors
+        return f"{config_path} could not be read, so Codex is not granted the worktrees folder"
+    # kept as UTF-8: TOML has no surrogate escapes for a character outside the BMP
+    line = f"writable_roots = [{json.dumps(str(worktrees), ensure_ascii=False)}]"
+    if "sandbox_workspace_write" in parsed:
+        table = parsed["sandbox_workspace_write"]
+        roots = table.get("writable_roots") if isinstance(table, dict) else None
+        if isinstance(roots, list) and str(worktrees) in roots:
+            return ""
+        return f"add to [sandbox_workspace_write] in {config_path}: {line}"
+    joiner = "" if not text or text.endswith("\n") else "\n"
+    atomic_write(config_path, f"{text}{joiner}\n[sandbox_workspace_write]\n{line}\n")
+    return f"worktrees: granted {worktrees} to Codex in {config_path}"
+
+
+def _normal(path: str) -> Path:
+    """A listed folder as a comparable path: `~` expanded, links followed when it exists; one
+    naming an unknown user's home (`~nobody/x`) is compared as written."""
+    try:
+        return Path(path).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return Path(path)
+
+
+def _edit_folder(rule: str) -> str | None:
+    """The folder an `Edit(//abs/**)` or `Edit(~/…/**)` rule covers; None for any other
+    rule, a path relative to its settings file among them."""
+    if not (rule.startswith("Edit(") and rule.endswith(")")):
+        return None
+    inner = rule[len("Edit(") : -1].removesuffix("**").rstrip("/")
+    if inner.startswith("//"):
+        return inner[1:]
+    return inner if inner.startswith("~/") else None
+
+
+def _listed(files: Sequence[Path], key: str) -> list[str]:
+    """Every text entry of `permissions.<key>` across `files`, which Claude Code merges."""
+    found: list[str] = []
+    for path in files:
+        try:
+            listed = json.loads(path.read_text(encoding="utf-8"))["permissions"][key]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if isinstance(listed, list):
+            found += [entry for entry in listed if isinstance(entry, str) and entry]
+    return found
+
+
+def grant_missing(
+    agent: str, *, home: Path | None = None, project: Path | None = None
+) -> str | None:
+    """The warning when `agent` cannot work kengash tickets unasked: only Claude Code, whose
+    settings must list the worktrees folder (or a folder above it) in `additionalDirectories`,
+    an `Edit` rule over it, and `Bash(kengash take:*)` (or the broad `Bash(kengash:*)`), each
+    path normalised. Its user settings count, and so do the `project` folder's
+    `.claude/settings.json` and `settings.local.json`, merged as Claude Code merges them
+    (ruling R21); None otherwise."""
+    if agent != "claude":
+        return None
+    files = [(home or home_folder()) / ".claude" / "settings.json"]
+    if project is not None:
+        files += [project / ".claude" / name for name in ("settings.json", "settings.local.json")]
+    wanted = _normal(str(_worktrees()))
+
+    def covers(folder: str) -> bool:
+        found = _normal(folder)
+        return found == wanted or found in wanted.parents
+
+    allow = _listed(files, "allow")
+    folder = any(covers(entry) for entry in _listed(files, "additionalDirectories"))
+    edits = any(covers(path) for rule in allow if (path := _edit_folder(rule)) is not None)
+    take = TAKE_ALLOW in allow or BROAD_ALLOW in allow
+    return None if folder and edits and take else GRANT_MISSING
+
+
 def plugin_manifest() -> dict[str, object]:
     """The `kengash` plugin's manifest, for Claude Code and Antigravity alike."""
     return {
@@ -421,12 +609,18 @@ def install(
     notes: dict[Path, str] = {}
     for agent in chosen:
         folder = root / dirs[agent]
+        if agent == "codex" and home and (note := codex_grant(_codex_config(root), _worktrees())):
+            result.notes.append(note)
         if agent == "claude":
             _clean(result, agent, folder, ())  # our skills live in the plugin folder now
             if not home:
                 result.notes.append(TRUST_NOTE)
             elif note := install_hooks(root / ".claude" / "settings.json", cli_name):
                 result.notes.append(note)  # chat capture is per user, never per repo
+            if home:
+                grant = install_grant(root / ".claude" / "settings.json", _worktrees())
+                if grant:
+                    result.notes.append(grant)
             plugin = folder / PLUGIN
             _write_manifest(plugin / ".claude-plugin" / "plugin.json")
             _clean(result, agent, plugin / "skills", names)

@@ -45,7 +45,7 @@ def test_ticket_flow(inside_registered_repo: Path) -> None:
     assert updated.stdout == f"ticket {rotate} updated\n"
     assert "\ntags: [api]\n" in runner.invoke(app, ["ticket", "show", rotate]).stdout
     board = runner.invoke(app, ["status"]).stdout
-    assert board == "payments-api: 1 in_queue, 0 in_process, 1 done\n"
+    assert board == "scope: payments-api\npayments-api: 1 in_queue, 0 in_process, 1 done\n"
 
 
 def test_ticket_add_reads_a_file_and_speaks_json(
@@ -79,8 +79,9 @@ def test_status_prints_at_most_five_lines(
     for n in range(6):
         documents.save_ticket(project, make_ticket(f"aaaaaaa{n}", status="in_process/stalled"))
     lines = runner.invoke(app, ["status"]).stdout.splitlines()
-    assert lines[:2] == [
+    assert lines[:3] == [
+        "scope: payments-api",
         "payments-api: 0 in_queue, 6 in_process, 0 done",
         "- aaaaaaa0 stalled: Rotate keys (payments-api)",
     ]
-    assert (len(lines), lines[-1]) == (5, "+3 more; run: kengash status --json")
+    assert (len(lines), lines[-1]) == (5, "+4 more; run: kengash status --json")
