@@ -3,6 +3,7 @@ each proving one rule of a skill. This part loads and lints them and lists the r
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -67,13 +68,16 @@ def skill_body(path: Path) -> str:
 
 
 def _contract_problem(test: str) -> str:
-    file, _, name = test.partition("::")
+    file, sep, name = test.partition("::")
+    if not sep or not name:
+        return f"test {test}: malformed test id; use <file>::<test>"
     target = Path(file)
     if not target.is_absolute():
         target = Path(evals.EVALS_DIR).parent / file
-    if not name or not target.is_file():
+    if not target.is_file():
         return f"test {test}: no such test file"
-    if f"def {name.split('[')[0]}" not in target.read_text(encoding="utf-8"):
+    pattern = rf"^\s*def {re.escape(name.split('[')[0])}\("
+    if not re.search(pattern, target.read_text(encoding="utf-8"), re.MULTILINE):
         return f"test {test}: no `def {name}` in {file}"
     return ""
 

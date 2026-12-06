@@ -323,3 +323,16 @@ def test_a_session_probe_runs_claude_without_tools(fake_clis: FakeClis, tmp_path
     argv = fake_clis.calls("claude")[0]["argv"]
     assert argv[argv.index("--tools") + 1] == ""
     assert probes.DRY_RUN in argv[1] and argv[argv.index("--append-system-prompt") + 1] == "BODY"
+
+
+def test_a_contract_test_name_must_match_a_whole_def(tmp_path: Path) -> None:
+    test = _write(tmp_path / "test_x.py", "def test_yy() -> None:\n    pass\n")
+    folder = tmp_path / "roles" / "implement" / "probes"
+    for name, node in (("prefix", f"{test}::test_y"), ("noid", str(test))):
+        _write(
+            folder / f"{name}.yaml",
+            f"skill: roles/implement\nrule: {_phrase(0)!r}\nkind: contract\ntest: {node!r}\n",
+        )
+    said = {Path(p.path).stem: p.message for p in probes.lint_probes(tmp_path)}
+    assert "no `def test_y`" in said["prefix"]
+    assert "malformed test id" in said["noid"]

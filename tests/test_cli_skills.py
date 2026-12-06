@@ -149,3 +149,92 @@ def test_cli_lint_names_a_broken_probe(tmp_path: Path, store_paths: StorePaths) 
     result = runner.invoke(app, ["skills", "lint", "--dir", str(tmp_path)])
     assert result.exit_code == 1
     assert "is in no rule" in result.stdout
+
+
+def test_cli_lint_json_with_coverage_is_one_object(tmp_path: Path, store_paths: StorePaths) -> None:
+    plain = runner.invoke(app, ["skills", "lint", "--json", "--dir", str(tmp_path)])
+    assert json.loads(plain.stdout) == []
+    result = runner.invoke(app, ["skills", "lint", "--json", "--coverage", "--dir", str(tmp_path)])
+    data = json.loads(result.stdout)
+    assert data["problems"] == []
+    assert {"roles/implement", "plan"} <= {item["skill"] for item in data["unprobed"]}
+    assert all(set(item) == {"skill", "rule"} for item in data["unprobed"])
+
+
+def _session_probe(root: Path, name: str, rule: str) -> None:
+    folder = root / "plan" / "probes"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{name}.yaml").write_text(
+        f"skill: plan\nrule: {rule!r}\nkind: session\nturn: go\nreps: 1\n"
+        "expect: {contains: [kengash plan]}\n",
+        encoding="utf-8",
+    )
+
+
+def _plan_rule() -> str:
+    from kengash_ai.ops import probes, rules
+
+    return rules.rules(probes.skill_body(probes.skill_path("plan")))[0].text
+
+
+def _reply(fake_clis: FakeClis, text: str) -> None:
+    fake_clis.queue("claude", stdout=json.dumps({"result": text, "session_id": "s"}))
+
+
+def test_skills_probe_prints_rows_and_exit_status(tmp_path: Path, fake_clis: FakeClis) -> None:
+    _session_probe(tmp_path, "a", _plan_rule())
+    _session_probe(tmp_path, "b", _plan_rule())
+    for text in ("kengash plan", "nothing", "kengash plan", "kengash plan"):
+        _reply(fake_clis, text)
+    result = runner.invoke(
+        app, ["skills", "probe", "plan", "--ablate", "--dir", str(tmp_path), "--reps", "1"]
+    )
+    assert result.exit_code == 1, result.output
+    rows = result.stdout.splitlines()
+    assert rows[0].startswith("plan/a  ") and "with 1/1  without 0/1  proven" in rows[0]
+    assert "with 1/1  without 1/1  inert" in rows[1]
+    assert rows[-1] == "1 proven, 1 inert, 0 failing, 0 error"
+    argv = fake_clis.calls("claude")[0]["argv"]
+    assert argv[argv.index("--model") + 1] == "haiku"
+
+
+def test_skills_probe_passes_without_ablation_and_runs_outside_the_repo(
+    tmp_path: Path, fake_clis: FakeClis, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _session_probe(tmp_path, "a", _plan_rule())
+    _reply(fake_clis, "kengash plan")
+    from kengash_ai.ops import probes
+
+    seen: list[Path] = []
+    real = probes.run_probe
+
+    def spy(*args: object, **kw: object):  # type: ignore[no-untyped-def]
+        seen.append(kw["work"])  # type: ignore[arg-type]
+        return real(*args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(probes, "run_probe", spy)
+    result = runner.invoke(app, ["skills", "probe", "plan", "--dir", str(tmp_path), "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)[0]["verdict"] == "pass"
+    repo = Path(__file__).resolve().parents[1]
+    assert not seen[0].resolve().is_relative_to(repo)
+    assert "kengash-probe-" in str(seen[0])
+
+
+def test_skills_probe_refuses_other_agents_for_session_probes(
+    tmp_path: Path, fake_clis: FakeClis
+) -> None:
+    _session_probe(tmp_path, "a", _plan_rule())
+    result = runner.invoke(
+        app, ["skills", "probe", "plan", "--agent", "codex", "--dir", str(tmp_path)]
+    )
+    assert result.exit_code == 1 and "session probes run on claude" in result.stderr
+
+
+def test_skills_probe_needs_the_agent_and_a_probe(tmp_path: Path, fake_clis: FakeClis) -> None:
+    _session_probe(tmp_path, "a", _plan_rule())
+    fake_clis.hide("claude")
+    missing = runner.invoke(app, ["skills", "probe", "plan", "--dir", str(tmp_path)])
+    assert missing.exit_code == 4
+    none = runner.invoke(app, ["skills", "probe", "ticket", "--dir", str(tmp_path)])
+    assert none.exit_code == 1 and "no probes" in none.stderr

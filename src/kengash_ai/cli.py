@@ -1,10 +1,13 @@
 """Command-line entry point for `kengash` (0.1.0's `harness` and `hrn` until 0.3.0)."""
 
+import collections
 import contextlib
 import dataclasses
 import json
+import shutil
 import signal
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -1842,16 +1845,14 @@ def _command_tree() -> set[str]:
     return names
 
 
-def _unprobed(root: Path) -> list[str]:
-    """`<skill>: unprobed: <first line of rule>` for each rule no probe covers."""
+def _unprobed(root: Path) -> list[tuple[str, str]]:
+    """`(skill, first line of rule)` for each rule no probe covers."""
     installed = sorted(path.parent.name for path in skills.packaged().glob("*/SKILL.md"))
-    lines: list[str] = []
+    found: list[tuple[str, str]] = []
     for name in [*(f"roles/{role}" for role in skills.ROLES), *installed]:
         text = probes.skill_body(probes.skill_path(name)).split("\n")
-        lines += [
-            f"{name}: unprobed: {text[r.start].strip()}" for r in probes.uncovered(root, name)
-        ]
-    return lines
+        found += [(name, text[r.start].strip()) for r in probes.uncovered(root, name)]
+    return found
 
 
 @skills_app.command("lint")
@@ -1875,13 +1876,17 @@ def skills_lint(
         if not paths and root.is_dir():
             problems += probes.lint_probes(root)
         unprobed = _unprobed(root) if coverage else []
-    if as_json:
-        typer.echo(json.dumps([dataclasses.asdict(p) for p in problems], indent=2))
+    listed = [dataclasses.asdict(p) for p in problems]
+    if as_json and coverage:
+        gaps = [{"skill": skill, "rule": rule} for skill, rule in unprobed]
+        typer.echo(json.dumps({"problems": listed, "unprobed": gaps}, indent=2))
+    elif as_json:
+        typer.echo(json.dumps(listed, indent=2))
     else:
         for problem in problems:
             typer.echo(f"{problem.path}: {problem.message}")
-    for line in unprobed:
-        typer.echo(line)
+        for skill, rule in unprobed:
+            typer.echo(f"{skill}: unprobed: {rule}")
     if problems:
         raise typer.Exit(1)
 
@@ -1976,6 +1981,79 @@ def skills_eval(
             typer.echo(f"{run.name} {run.agent}: {verdict}")
         typer.echo(f"transcripts: {base}")
     if not all(run.passed for run in runs):
+        raise typer.Exit(1)
+
+
+@skills_app.command("probe")
+def skills_probe(
+    skill: Annotated[str, typer.Argument(help="The skill, e.g. plan or roles/implement.")],
+    ablate: Annotated[
+        bool, typer.Option("--ablate", help="Also run without each rule, to prove it.")
+    ] = False,
+    agent: Annotated[str, typer.Option("--agent", help="The agent; session probes: claude.")] = (
+        "claude"
+    ),
+    model: Annotated[
+        str | None, typer.Option("--model", help="Model; default: the agent's cheapest.")
+    ] = None,
+    reps: Annotated[
+        int | None, typer.Option("--reps", min=1, help="Samples per variant; default: the probe's.")
+    ] = None,
+    probes_dir: Annotated[
+        Path | None, typer.Option("--dir", help="The evals folder; default: the checkout's.")
+    ] = None,
+    keep: Annotated[
+        Path | None, typer.Option("--keep", help="Work here and keep it; default: a temp folder.")
+    ] = None,
+    as_json: AsJson = False,
+) -> None:
+    """Run a skill's probes headless on a real agent; spends subscription quota."""
+    with _errors():
+        chosen = [
+            (name, path, probes.load_probe(path))
+            for name, path in probes.probe_files(probes_dir or probes.PROBES_DIR, skill)
+        ]
+        if not chosen:
+            raise UserError(f"no probes for {skill}")
+        if reps is not None:
+            chosen = [(n, f, p.model_copy(update={"reps": reps})) for n, f, p in chosen]
+        if agent != "claude" and any(p.kind == "session" for _, _, p in chosen):
+            raise UserError("session probes run on claude")
+        (used,) = evals._agents([agent])
+        used_model = model or evals.CHEAPEST[used]
+        work = keep or Path(tempfile.mkdtemp(prefix="kengash-probe-"))
+        results = []
+        try:
+            for name, path, probe in chosen:
+                results.append(
+                    probes.run_probe(
+                        name,
+                        probe,
+                        agent=used,
+                        model=used_model,
+                        ablate=ablate,
+                        work=work / name.replace("/", "_"),
+                        base=path.parent,
+                    )
+                )
+        finally:
+            if keep is None:
+                shutil.rmtree(work, ignore_errors=True)
+    if as_json:
+        typer.echo(json.dumps([dataclasses.asdict(r) for r in results], indent=2))
+    else:
+        for r in results:
+            without = "-" if r.passes_without is None else f"{r.passes_without}/{r.reps}"
+            typer.echo(
+                f"{r.name}  {r.rule[:50]}  with {r.passes_with}/{r.reps}  without {without}  "
+                f"{r.verdict}" + (f"  ({r.detail})" if r.detail and r.verdict != "contract" else "")
+            )
+        count = collections.Counter[str](r.verdict for r in results)
+        line = ", ".join(f"{count[v]} {v}" for v in ("proven", "inert", "failing", "error"))
+        names = (("pass", "pass"), ("fail", "fail"), ("contract", "covered"))
+        extra = [f"{count[v]} {label}" for v, label in names if count[v]]
+        typer.echo(", ".join([line, *extra]))
+    if not all(r.verdict in ("pass", "proven", "contract") for r in results):
         raise typer.Exit(1)
 
 
