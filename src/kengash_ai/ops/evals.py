@@ -293,7 +293,7 @@ def run_scenario(
     def failed(reason: str) -> EvalRun:
         return EvalRun(name, agent, False, reason, work)
 
-    _scratch_repo(repo, scenario.files, env)
+    scratch_repo(repo, scenario.files, env)
     values = agent_values(agent, model)
     init = _kengash(["init", str(repo)], env, repo)
     if init.returncode != 0:
@@ -468,7 +468,7 @@ def _env(agent: str, home: Path, work: Path) -> dict[str, str]:
     return env
 
 
-def _scratch_repo(repo: Path, files: Mapping[str, str], env: Mapping[str, str]) -> None:
+def scratch_repo(repo: Path, files: Mapping[str, str], env: Mapping[str, str]) -> None:
     repo.mkdir(parents=True, exist_ok=True)
     for name, text in {"README.md": "scratch\n", **files}.items():
         path = repo / name
