@@ -1,16 +1,21 @@
+import itertools
 import json
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
 from kengash_ai.model import (
     Checked,
     Claims,
+    ConductorPing,
     JournalCursor,
     KengashError,
     LoopBusy,
     LoopLease,
     SentBack,
+    SessionHold,
     SlotEntry,
     SlotTable,
     TicketState,
@@ -131,3 +136,79 @@ def test_runtime_files_from_a_newer_version_still_load(store_paths: StorePaths) 
     data = json.loads(path.read_text())
     path.write_text(json.dumps({**data, "added_in_a_later_version": True}))
     assert runtime.load_ticket_state(store_paths, "7b55e0c1").plan_rounds == 2
+
+
+# --- SP23 final review I8: a listed file may vanish, or be cut, while it is read ---
+
+
+def _vanishing(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, name: str, *, seen: bool = True
+) -> None:
+    """`folder` lists `name` as well, as it did a moment before that file was removed; with
+    `seen` it reads as there once (an `exists()` check made just before the remove)."""
+    real_glob, real_exists = Path.glob, Path.exists
+    ghost = folder / name
+    checked: list[Path] = [] if seen else [ghost]
+
+    def glob(self: Path, pattern: str, **kwargs: object) -> Iterator[Path]:
+        found = list(real_glob(self, pattern, **kwargs))  # type: ignore[arg-type]
+        return iter([*found, ghost] if self == folder else found)
+
+    def exists(self: Path, **kwargs: object) -> bool:
+        if self == ghost and not checked:
+            checked.append(self)
+            return True
+        return real_exists(self, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "glob", glob)
+    monkeypatch.setattr(Path, "exists", exists)
+
+
+def _cut(path: Path) -> None:
+    """A record whose write was cut short."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"id": "a91b3d07", "proj', encoding="utf-8")
+
+
+def test_list_readers_skip_a_file_that_vanished(
+    store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = WorkerRecord(id="7b55e0c1", project="payments-api", pid=4242)
+    hold = SessionHold(ticket="7b55e0c1", project="payments-api", key="k", pid=7, agent="claude",
+                       step="implement")  # fmt: skip
+    lease = LoopLease(pid=42, agent="claude", command="claude", started=NOW, seen=NOW)
+    ping = ConductorPing(pid=42, agent="claude", project=None)
+    runtime.save_worker(store_paths, worker)
+    runtime.save_hold(store_paths, hold)
+    runtime.save_lease(store_paths, lease)
+    runtime.save_ping(store_paths, ping)
+    readers: list[tuple[Path, Callable[[StorePaths], list[object]], object]] = [
+        (store_paths.workers, runtime.load_workers, worker),  # type: ignore[list-item]
+        (store_paths.holds, runtime.load_holds, hold),  # type: ignore[list-item]
+        (store_paths.loops, runtime.load_leases, lease),  # type: ignore[list-item]
+        (store_paths.conductors, runtime.load_pings, ping),  # type: ignore[list-item]
+    ]
+    for (folder, read, kept), seen in itertools.product(readers, (True, False)):
+        with monkeypatch.context() as patch:
+            _vanishing(patch, folder, "a91b3d07.json", seen=seen)
+            assert read(store_paths) == [kept], folder
+    with monkeypatch.context() as patch:
+        _vanishing(patch, store_paths.workers, "a91b3d07.json")
+        assert runtime.load_worker(store_paths, "a91b3d07") is None
+    with monkeypatch.context() as patch:
+        _vanishing(patch, store_paths.holds, "a91b3d07.json")
+        assert runtime.load_hold(store_paths, "a91b3d07") is None
+
+
+def test_list_readers_skip_a_cut_file(store_paths: StorePaths) -> None:
+    worker = WorkerRecord(id="7b55e0c1", project="payments-api", pid=4242)
+    runtime.save_worker(store_paths, worker)
+    runtime.save_ping(store_paths, ConductorPing(pid=42, agent="claude", project=None))
+    for folder in (store_paths.workers, store_paths.holds, store_paths.loops):
+        _cut(folder / "a91b3d07.json")
+    _cut(store_paths.conductors / "43.json")
+    assert runtime.load_workers(store_paths) == [worker]
+    assert runtime.load_holds(store_paths) == []
+    assert runtime.load_leases(store_paths) == []
+    assert [ping.pid for ping in runtime.load_pings(store_paths)] == [42]
+    runtime.beat(store_paths, "a91b3d07")  # a cut record is left as it is, not raised

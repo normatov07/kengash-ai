@@ -558,10 +558,9 @@ def _commit_refused(job: steps.Job, ready: steps.Ready, exc: gitops.CommitFailed
         output = redact(f"{reason}\n```text\n{shown}\n```")
         return _hand_back(job, ready.step, reason, turns=turn + 1, output=output)
     _reply_path(paths, ticket_id).unlink(missing_ok=True)
-    status = steps.fail_ticket(paths, job.slug, ticket_id, reason)
+    status = steps.fail_ticket(paths, job.slug, ticket_id, reason)  # its hold goes there
     if status == workflow.FAILED:
         with locked(steps.project_lock(paths, job.slug)):
-            runtime.drop_hold(paths, ticket_id)
             state = runtime.load_ticket_state(paths, ticket_id)
             state.session_turns = 0
             runtime.save_ticket_state(paths, ticket_id, state)

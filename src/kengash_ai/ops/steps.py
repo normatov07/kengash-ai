@@ -195,9 +195,9 @@ def fail_ticket(
     kind: str | None = None,
     tokens: int = 0,
 ) -> str:
-    """Mark a running ticket failed, adding `tokens` its failed calls used; a ticket at a
-    gate, waiting for a session or outside in_process keeps its status. Returns the ticket's
-    status afterwards."""
+    """Mark a running ticket failed, adding `tokens` its failed calls used, and drop a
+    session's hold on it; a ticket at a gate, waiting for a session or outside in_process
+    keeps its status. Returns the ticket's status afterwards."""
     with locked(project_lock(paths, slug)):
         doc = _load(paths, slug, ticket_id)
         ticket = doc.meta
@@ -228,6 +228,8 @@ def begin(job: Job, *, budget_left: bool) -> Ready | JobEnd | _WaitPaths:
         if ticket.folder is not Folder.in_process or idle:  # SESSION: a session's to take
             return JobEnd(ticket.status, "not running")
         resolved = settings.load(paths, job.slug)
+        if ticket.mode is None:  # running with no mode: claimed before SP23, so it stays team
+            ticket.mode = "team"
         if runtime.park_requested(paths, job.ticket_id):
             runtime.set_park(paths, job.ticket_id, on=False)
             return _halt(job, doc, workflow.PARKED, "parked on request")
@@ -1373,6 +1375,8 @@ def _set_status(
     ticket = doc.meta
     before = ticket.status
     ticket.status = status
+    if status != lifecycle.SESSION:  # a gate, a failure or a park: no session holds it now
+        slots.drop_hold(paths, ticket.id)
     if status == workflow.PARKED:
         lifecycle.park(ticket)
     if ticket.folder is Folder.done:

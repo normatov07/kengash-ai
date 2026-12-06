@@ -223,6 +223,7 @@ def approve_ticket(
         events: list[Event] = []
         restart = isinstance(decision, workflow.Run)
         if isinstance(decision, workflow.Run):
+            ticket.mode = lifecycle.mode_of(resolved, ticket)  # its re-claim after a park (SP23)
             fresh = decision.fresh  # a solo escalation round runs on a worker (SP23)
             state.worker_round = fresh and lifecycle.worker_round(resolved, ticket, decision.step)
             if decision.fresh:  # a ruling that leaves the ticket at its cap escalates
@@ -363,6 +364,7 @@ def park_ticket(ticket_id: str, why: str, *, project: str | None, by: str) -> Pa
         lifecycle.park(ticket)
         ticket.updated = utc_now()
         documents.save_ticket(paths.project(slug), doc)
+        slots.drop_hold(paths, ticket_id)  # a session holding it lets it go (ruling R25)
         slots.release(paths, ticket_id)
         event = lifecycle.status_event(slug, ticket, before, reason, by=by)
         records.record(paths, f"kengash: park {ticket_id}", event)

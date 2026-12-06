@@ -427,6 +427,7 @@ def move_ticket(ticket_id: str, target: str, why: str, *, project: str | None, b
         if ticket.folder is Folder.in_process and not after.startswith("in_process/"):
             stopped = jobs.end(paths, ticket.id)
             slots.release(paths, ticket.id)
+        slots.drop_hold(paths, ticket.id)  # the user's move ends a session's claim (ruling R25)
         ticket.status = after
         if after == lifecycle.PARKED:
             lifecycle.park(ticket)  # it gives up its mode (SP23)

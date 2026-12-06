@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from conftest import Engine, Events, FakeClis, git, write_settings
+from fastapi.testclient import TestClient
 from test_ops_steps import REVIEW_FAIL, checks_settings
 from typer.testing import CliRunner
 
@@ -37,9 +38,11 @@ from kengash_ai.ops import (
     stats,
     steps,
     thread,
+    tickets,
     waiting,
 )
 from kengash_ai.store import StorePaths, documents, runtime
+from kengash_ai.ui import app as ui_app
 from kengash_ai.worker import __main__ as worker
 
 SLUG = "payments-api"
@@ -60,6 +63,9 @@ WORK = {
 }
 FIXED = "test -f fixed.txt || { echo 'error: fixed.txt missing'; exit 1; }"
 SIMPLE = {"steps": ["implement", "review_code"], "on_fail": {"review_code": "implement"}}
+TOKEN = "t" * 43
+PORT = 47123
+BASE = f"http://127.0.0.1:{PORT}"
 runner = CliRunner()
 
 
@@ -583,3 +589,57 @@ def test_a_dead_sessions_slot_is_free_again(solo: Engine, store_paths: StorePath
     runtime.save_slots(store_paths, SlotTable(held=[gone]))  # its session died holding it
     assert session.take(TICKET, project=None).next == "work"
     assert [slot.ticket for slot in runtime.load_slots(store_paths).held] == [TICKET]
+
+
+# --- final review I4 (ruling R25): a park, a move or a failure drops the session's hold ---
+
+
+def _let_go(store_paths: StorePaths) -> None:
+    """The session's hold and its slot are gone."""
+    assert runtime.load_hold(store_paths, TICKET) is None
+    assert runtime.load_slots(store_paths).held == []
+
+
+def test_a_park_drops_the_session_hold(
+    solo: Engine, store_paths: StorePaths, spawned: list[list[str]]
+) -> None:
+    session.take(TICKET, project=None)  # this live session holds it
+    controls.park_ticket(TICKET, "later", project=None, by="user")
+    assert solo.ticket().meta.status == "in_queue/parked"
+    _let_go(store_paths)
+    tickets.move_ticket(TICKET, "in_queue", "requeue", project=None, by="user")
+    assert session.take(None, project=SLUG).id == TICKET  # a bare take offers it again
+
+
+def test_a_move_drops_the_session_hold(
+    solo: Engine, store_paths: StorePaths, spawned: list[list[str]]
+) -> None:
+    session.take(TICKET, project=None)
+    tickets.move_ticket(TICKET, "in_queue", "not now", project=None, by="user")
+    _let_go(store_paths)
+    result = runner.invoke(app, ["run", TICKET])  # the user's run hands it to workers
+    assert result.exit_code == 0, result.output
+    assert spawned == [["ticket", TICKET, "--project", SLUG]]
+
+
+def test_a_failure_drops_the_session_hold(
+    solo: Engine, store_paths: StorePaths, spawned: list[list[str]]
+) -> None:
+    taken = session.take(TICKET, project=None)
+    _submit(solo, taken)
+    record = runtime.load_worker(store_paths, TICKET)
+    assert record is not None
+    runtime.save_worker(store_paths, record.model_copy(update={"pid": _dead_pid()}))
+    assert waiting.check_workers(store_paths) == [TICKET]  # its `done` job died
+    assert solo.ticket().meta.status == "in_process/failed"
+    _let_go(store_paths)
+    assert session.take(TICKET, project=None).next == "work"  # no key needed any more
+    hold = runtime.load_hold(store_paths, TICKET)
+    assert hold is not None
+    steps.fail_ticket(store_paths, SLUG, TICKET, "stopped")  # as `kengash stop` fails it
+    _let_go(store_paths)
+    client = TestClient(ui_app.create_app(token=TOKEN, port=PORT), base_url=BASE)
+    assert client.get(f"/?token={TOKEN}", follow_redirects=False).status_code == 303
+    answer = client.post(f"/api/tickets/{TICKET}/run", json={}, headers={"X-Kengash": "1"})
+    assert answer.status_code == 200, answer.text  # the UI's Run starts it
+    assert answer.json()["started"][0]["id"] == TICKET

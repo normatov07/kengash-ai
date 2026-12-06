@@ -22,6 +22,7 @@ from kengash_ai.store import StorePaths, documents, runtime
 SLUG = "payments-api"
 TICKET = "7b55e0c1"
 SESSION = "in_process/session"
+PARKED = "in_queue/parked"
 WAITING = f"waiting for a session: kengash take {TICKET}"
 IMPLEMENTING = "in_process/under_implementation"
 FIXED = {
@@ -464,3 +465,40 @@ def test_a_merge_park_gives_up_the_mode(engine: Engine, store_paths: StorePaths)
         merging.merge_ticket(TICKET, project=None, by="user")
     meta = engine.ticket().meta
     assert (meta.status, meta.mode) == ("in_queue/parked", None)
+
+
+# --- final review I2: a ticket with no recorded mode keeps running as it started ---
+
+
+def test_a_ticket_claimed_before_modes_stays_on_workers(
+    engine: Engine, fake_clis: FakeClis, store_paths: StorePaths
+) -> None:
+    _at_review(engine, mode=None)  # in flight at the upgrade: claimed before modes existed
+    _mode(store_paths, "solo")  # what `doctor` suggests, done while it runs
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(REVIEW_FAIL))
+    fake_clis.queue(
+        "codex", stdout=fake_clis.codex_output(FIXED), edits={"retry.py": "jitter = 1\n"}
+    )
+    end = steps.run_job(TICKET, steps=2)  # the failing review, then the implement round
+    assert end == steps.JobEnd("in_process/paused", "step budget spent")
+    meta = engine.ticket().meta
+    assert (meta.step, meta.loop, meta.mode) == ("review_code", 2, "team")
+    assert len(fake_clis.calls("codex")) == 1  # a worker ran implement; no SESSION halt
+    assert "ticket.session" not in [e.type for e in journal.read(store_paths)]
+
+
+@pytest.mark.parametrize("mode", ["solo", "team"])
+def test_approve_out_of_park_records_the_project_mode(
+    engine: Engine, store_paths: StorePaths, spawned: list[str], mode: str
+) -> None:
+    doc = engine.ticket()
+    doc.meta.status, doc.meta.step, doc.meta.loop, doc.meta.loop_max = PARKED, "implement", 6, 6
+    doc.meta.mode = None  # parking gave its mode up
+    _save(store_paths, doc)
+    state = engine.state()
+    state.approval = "loop_cap"
+    runtime.save_ticket_state(store_paths, TICKET, state)
+    _mode(store_paths, mode)
+    controls.approve_ticket(TICKET, loops=2, tokens=None, project=None, by="user")
+    meta = engine.ticket().meta
+    assert (meta.mode, meta.loop_max, spawned) == (mode, 8, [TICKET])  # its re-claim

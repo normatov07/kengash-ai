@@ -106,6 +106,14 @@ def release(paths: StorePaths, ticket_id: str) -> None:
             runtime.save_slots(paths, table.model_copy(update={"held": held, "waiting": waiting}))
 
 
+def drop_hold(paths: StorePaths, ticket_id: str) -> None:
+    """The ticket left its session's step (parked, moved or failed): the session's hold on it
+    goes, and with it the slot it held (ruling R25), so `run`, a bare `take` and the UI's Run
+    can start it again."""
+    if runtime.drop_hold(paths, ticket_id):
+        release(paths, ticket_id)
+
+
 def _live(paths: StorePaths) -> SlotTable:
     """The slot table without held slots whose process is gone, saved when one went (the
     caller holds the slots lock): nothing else frees a dead session's slot."""
