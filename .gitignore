@@ -14,3 +14,6 @@ __pycache__/
 build/
 dist/
 *.egg-info/
+
+# benchmark results and sandboxes (SP24 spec §5.2)
+bench/results/

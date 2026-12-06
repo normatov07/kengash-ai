@@ -239,7 +239,7 @@ def test_a_conductor_keeps_one_lease_pid(
         "`kengash loop claim`, then `kengash loop status --json`."
     )
     argv = evals.conductor_argv(provider, turn, model=CHEAPEST[provider], session=None)
-    env = evals._env(provider, store_paths.home, tmp_path / "work")
+    env = evals.sandbox_env(provider, store_paths.home, tmp_path / "work")
     subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=600)
     (lease,) = runtime.load_leases(store_paths)
     assert lease.project is None and lease.command in ("claude", "codex", "agy")

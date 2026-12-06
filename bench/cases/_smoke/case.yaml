@@ -1,0 +1,25 @@
+# The unit tests' own case (tests/test_bench.py), run with the fake CLIs; `make bench` leaves
+# out every case whose name starts with `_`.
+kind: loop
+needs: [git, python3]
+settings: |
+  mode: team
+  merge.mode: auto
+  step_timeout_min: 10
+  agents:
+    planner: {cli: claude/haiku, skill: plan, fallback: []}
+    plan-reviewer: {cli: claude/haiku, skill: review-plan, fallback: []}
+    implementer: {cli: claude/haiku, skill: implement, fallback: []}
+    code-reviewer: {cli: claude/haiku, skill: review-code, fallback: []}
+    security-reviewer: {cli: claude/haiku, skill: review-security, fallback: []}
+plan: Add add(a, b) to calc.py.
+tickets: |
+  - title: Add add(a, b) to calc.py
+    importance: simple
+    touches: [calc.py]
+    scope: "Add add(a: int, b: int) -> int to calc.py; it returns a + b."
+    acceptance: ["calc.add(2, 3) == 5"]
+hidden: python3 check_add.py
+allowed: [calc.py, test_calc.py]
+reference_lines: 4
+timeout_min: 5

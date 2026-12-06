@@ -302,7 +302,7 @@ def run_probe(
 
     else:
         ticket = base / probe.ticket
-        env = evals._env(agent, work / "home", work)
+        env = evals.sandbox_env(agent, work / "home", work)
         repo, stat = _build_repo(probe, load_ticket(ticket).meta.id, work, env)
         role = probe.skill.removeprefix("roles/")
 

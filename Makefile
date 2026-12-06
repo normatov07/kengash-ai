@@ -1,7 +1,7 @@
 DOCS_BASE ?= main
 MAKEFLAGS += --silent
 
-.PHONY: setup fmt lint type test live evals docs check dist audit publish
+.PHONY: setup fmt lint type test live evals bench bench-compare docs check dist audit publish
 
 setup:
 	uv sync
@@ -30,6 +30,15 @@ live:
 # every skill scenario on every installed agent (SP4 spec §2.17); spends subscription quota
 evals:
 	uv run kengash skills eval --all
+
+# fixed tickets through the real pipeline, scored by hidden checks (SP24 spec §5.2); spends
+# subscription quota. REF takes the role skills from a git ref; CASES and REPS narrow or repeat
+bench:
+	uv run python scripts/bench.py run $(if $(REF),--ref $(REF)) $(if $(CASES),--cases $(CASES)) $(if $(REPS),--reps $(REPS))
+
+# the table of two results files, and whether B meets the acceptance rule
+bench-compare:
+	uv run python scripts/bench.py compare $(A) $(B)
 
 docs:
 	uv run python scripts/check_md_caps.py

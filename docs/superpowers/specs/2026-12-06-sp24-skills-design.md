@@ -71,7 +71,7 @@ reps: 5                          # fresh samples per variant
 
 ### 5.2 Benchmark (real tickets, before and after)
 
-`bench/` at the repo root is not shipped. Each case is `bench/<case>/case.yaml`, a fixture repo `bench/<case>/repo/`, and hidden checks `bench/<case>/hidden/`. The hidden checks are copied in only after the run, as SWE-bench does, so an agent cannot write to them.
+`bench/` at the repo root is not shipped. Each case is `bench/cases/<case>/case.yaml`, a fixture repo `bench/cases/<case>/repo/`, and hidden checks `bench/cases/<case>/hidden/` (a review case's change is `change/`). The hidden checks are copied in only after the run, as SWE-bench does, so an agent cannot write to them.
 
 - A run creates a temporary store, registers the fixture as a project in team mode, creates the case's ticket (or, for review cases, a prepared branch) and runs the loop headless on the agents and models in the case's settings.
 - It scores each case:
@@ -83,7 +83,7 @@ reps: 5                          # fresh samples per variant
   - tokens and wall time.
   
   Review cases score findings at their seeded lines (recall) and findings anywhere else (false positives).
-- `make bench REF=<git ref>` runs the working tree's kengash with only the skill files (`src/kengash_ai/roles/`, `skills/`) taken from that ref, so a comparison measures skills and nothing else. The default is the working tree's skills. Results go to `bench/results/<date>-<ref>.json` (git-ignored). `make bench-compare A=<file> B=<file>` prints the table. A case whose toolchain is missing (Flutter, Node, Go) is skipped with the reason, as live tests skip codex.
+- `make bench REF=<git ref>` runs the working tree's kengash with only the role skills (`src/kengash_ai/roles/`) taken from that ref, through `KENGASH_ROLES_DIR`, so a comparison measures skills and nothing else. Installed skills (`skills/`) are not swapped: the benchmark drives workers, which use only role skills. The default is the working tree's skills. Results go to `bench/results/<date>-<ref>.json` (git-ignored). `make bench-compare A=<file> B=<file>` prints the table. A case whose toolchain is missing (Flutter, Node, Go) is skipped with the reason, as live tests skip codex.
 - Acceptance rule for any role-skill change: no case whose hidden checks passed before fails after, and the total across cases is no worse. Tokens and rounds are reported next to it. Each case runs once per variant by default (`REPS=` to repeat), so the benchmark catches real gains and losses, while keep-or-cut decisions for single rules come from probes.
 
 Cases (8; the builder may swap one for an equal test of the same defect class). Each names the defect class it measures, from the review evidence (SP22 spec §3.6) or a new source:
