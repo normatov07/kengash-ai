@@ -12,6 +12,10 @@ All notable changes to this project are written here. The format follows [Keep a
 - The loop skill runs solo and lead tickets (`references/solo.md`, `references/lead.md`), the role skills answer the thread, and `evals/loop/solo.yaml` and `lead.yaml` cover them.
 - `kengash skills install --global` adds the worktrees folder to Claude Code's `permissions.additionalDirectories`, and to `permissions.allow` the session's own commands (`Bash(kengash take:*)`, `done`, `release`, `next`, `wait`, `status`, `ps`, `thread`, `comment`, `run`, `loop`, `skills show`, `doctor`, `context`, `logs`, the read-only `ticket list` and `ticket show`, `--version`) and `Edit(//<worktrees>/**)` (and a Codex `writable_roots` entry when Codex is selected), so in-session work runs without prompts; edits are pre-approved inside `~/.kengash/worktrees` only, and every other kengash command still asks. `take` refuses a Claude session without the grant; a grant in the project's own Claude settings also counts.
 
+### Fixed
+
+- `kengash done ID --claim KEY` reads the reply from `.kengash/reply.json` in the ticket's worktree (the brief names it; `take` keeps `/.kengash` in the repo's `info/exclude`) instead of a `< reply.json` redirect, which a `Bash(kengash done:*)` grant does not cover. Piped stdin still works.
+
 ### Changed
 
 - Scope from the folder: inside a registered project's folder or worktree, plain `kengash next`, `wait`, `status`, `ps`, `watch`, `stats` and `loop claim|status` cover only that project; anywhere else they cover every project. `-p PROJECT` and `--all`/`-A` override, and each prints a `scope:` first line.

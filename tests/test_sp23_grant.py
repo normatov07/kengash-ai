@@ -406,12 +406,11 @@ def test_eval_conductor_edits_only_worktrees_and_reply_folder(
         model=None,
         session=None,
         worktrees=store / "worktrees",
-        reply_dir=tmp_path / "reply",
         store=store,
     )
     allowed = argv[argv.index("--allowedTools") + 1 : argv.index("--disallowedTools")]
     # the worktrees' edits come from the user's grant in settings.local.json, as for a user
-    assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{tmp_path / 'reply'}/**)"]
+    assert [a for a in allowed if a.startswith("Edit(")] == []
     repo = tmp_path / "scratch"
     (repo / ".git" / "info").mkdir(parents=True)
     evals.grant_sandbox(repo, store_paths)

@@ -202,7 +202,6 @@ def conductor_argv(
     session: str | None,
     plugin_dir: Path | None = None,
     worktrees: Path | None = None,
-    reply_dir: Path | None = None,
     store: Path | None = None,
     grant_only: bool = False,
 ) -> list[str]:
@@ -219,15 +218,12 @@ def conductor_argv(
         argv += ["--setting-sources", "project,local", "--strict-mcp-config"]
         tools = [tool for tool in CLAUDE_TOOLS if not (grant_only and tool.startswith("Bash("))]
         deny: list[str] = []
-        if worktrees is not None:  # a solo or lead session edits the sandbox's worktrees
-            # under the user's own grant (`grant_sandbox`), and writes its reply.json outside
-            # them and the repo: that folder is the one edit the eval adds
-            if reply_dir is not None:
-                tools.append(skills.edit_rule(reply_dir))
-            # deny wins and the worktrees live in the store, so deny each other entry of it:
-            # the conductor never edits plans, tickets or the journal (hard rule 4)
-            if store is not None and store.is_dir():
-                deny = [skills.edit_rule(e) for e in sorted(store.iterdir()) if e != worktrees]
+        # a solo or lead session edits the sandbox's worktrees under the user's own grant
+        # (`grant_sandbox`), its reply.json included. Deny wins and the worktrees live in the
+        # store, so deny each other entry of it: the conductor never edits plans, tickets or
+        # the journal (hard rule 4)
+        if worktrees is not None and store is not None and store.is_dir():
+            deny = [skills.edit_rule(e) for e in sorted(store.iterdir()) if e != worktrees]
         argv += ["--permission-mode", "dontAsk", "--allowedTools", *tools]
         return [*argv, "--disallowedTools", *deny] if deny else argv
     if agent == "antigravity":
@@ -299,8 +295,6 @@ def run_scenario(
 
     _scratch_repo(repo, scenario.files, env)
     values = agent_values(agent, model)
-    (work / "reply").mkdir(exist_ok=True)  # the one folder outside worktrees a session may write
-    values["reply_dir"] = str(work / "reply")
     init = _kengash(["init", str(repo)], env, repo)
     if init.returncode != 0:
         return failed(f"kengash init failed: {_tail(init.stderr)}")
@@ -377,7 +371,6 @@ def _turns(
                 session=session,
                 plugin_dir=plugin,
                 worktrees=paths.worktrees,
-                reply_dir=work / "reply",
                 store=paths.home,
                 grant_only=grant_only,
             )

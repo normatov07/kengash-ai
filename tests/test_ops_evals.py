@@ -402,11 +402,10 @@ def test_a_grant_only_conductor_gets_no_kengash_rule_of_its_own(tmp_path: Path) 
         model=None,
         session=None,
         worktrees=tmp_path / "worktrees",
-        reply_dir=tmp_path / "reply",
         grant_only=True,
     )
     allowed = argv[argv.index("--allowedTools") + 1 :]
-    assert allowed == ["Read", "Grep", "Glob", f"Edit(/{tmp_path / 'reply'}/**)"]
+    assert allowed == ["Read", "Grep", "Glob"]
 
 
 @pytest.mark.parametrize(
@@ -427,3 +426,9 @@ def test_only_solo_and_lead_loop_scenarios_run_on_the_grant_alone(
     run(work, source, case)
     (call,) = fake_clis.calls("claude")
     assert ("Bash(kengash:*)" in call["argv"]) is broad
+
+
+def test_solo_and_lead_turns_name_no_reply_folder() -> None:
+    root = Path(__file__).parent.parent / "evals" / "loop"
+    for name in ("solo.yaml", "lead.yaml"):
+        assert "reply_dir" not in (root / name).read_text(encoding="utf-8")

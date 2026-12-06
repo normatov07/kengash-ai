@@ -145,7 +145,10 @@ def test_take_claims_and_prints_the_brief(
     assert (hold.pid, hold.agent, hold.step) == (os.getpid(), "claude", "implement")
     brief = result.stdout
     assert f"Work in: {solo.worktree}" in brief
-    assert f"Finish with: kengash done {TICKET} --claim {hold.key} < reply.json" in brief
+    assert f"Finish with: kengash done {TICKET} --claim {hold.key}" in brief
+    assert "<" not in brief.split("Finish with:")[1].splitlines()[0]
+    assert f"Write your reply JSON to {solo.worktree / '.kengash' / 'reply.json'}" in brief
+    assert "reply.json outside" not in brief
     assert f"Take it again with: kengash take {TICKET} --claim {hold.key}" in brief
     assert "Load your role: kengash skills show --role implement" in brief
     assert "Files: retry.py" in brief and "## Acceptance\n- [ ] retries 3 times" in brief
@@ -559,7 +562,8 @@ def test_a_helpers_bare_take_skips_a_held_ticket_and_the_key_takes_it_again(
     assert refused.exit_code == 1 and HELD in refused.stderr
     again = runner.invoke(app, ["take", TICKET, "--claim", taken.key])
     assert again.exit_code == 0, again.output
-    assert f"kengash done {TICKET} --claim {taken.key} < reply.json" in again.stdout
+    assert f"kengash done {TICKET} --claim {taken.key}\n" in again.stdout
+    assert "< reply.json" not in again.stdout
     hold = runtime.load_hold(store_paths, TICKET)
     assert hold is not None and hold.key == taken.key
 
@@ -677,3 +681,74 @@ def test_a_wrong_non_ascii_claim_is_not_yours(
         refused = runner.invoke(app, [*verb, "--claim", "ключ"], input=json.dumps(WORK))
         assert (refused.exit_code, refused.stderr) == (1, "not your claim\n"), verb
     assert session.take(TICKET, project=None, claim=taken.key).key == taken.key
+
+
+# --- SP23 follow-up: done reads the reply from the worktree, so the grant covers it ---
+
+
+def _write_reply(solo: Engine, text: str) -> Path:
+    file = session.reply_file(solo.worktree)
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(text, encoding="utf-8")
+    return file
+
+
+def test_the_reply_file_is_in_the_worktrees_kengash_folder(solo: Engine) -> None:
+    assert session.reply_file(solo.worktree) == solo.worktree / ".kengash" / "reply.json"
+
+
+def test_done_with_no_stdin_reads_and_removes_the_worktree_file(
+    solo: Engine, store_paths: StorePaths, spawned: list[list[str]]
+) -> None:
+    taken = session.take(TICKET, project=None)
+    file = _write_reply(solo, json.dumps(WORK))
+    result = runner.invoke(app, ["done", TICKET, "--claim", taken.key])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"{TICKET} submitted; run: kengash wait\n"
+    assert not file.exists()
+    saved = store_paths.runtime / "replies" / f"{TICKET}.json"
+    assert json.loads(saved.read_text(encoding="utf-8"))["summary"] == WORK["summary"]
+    assert spawned == [["done", TICKET, "--project", SLUG]]
+
+
+def test_an_invalid_reply_file_stays_and_the_error_names_it(
+    solo: Engine, spawned: list[list[str]]
+) -> None:
+    taken = session.take(TICKET, project=None)
+    file = _write_reply(solo, "all done!")
+    result = runner.invoke(app, ["done", TICKET, "--claim", taken.key])
+    assert result.exit_code == 1 and result.stderr.startswith("reply rejected: ")
+    assert str(file) in result.stderr
+    assert file.exists() and spawned == []
+    file.write_text(json.dumps(WORK), encoding="utf-8")  # fixed: done again
+    assert runner.invoke(app, ["done", TICKET, "--claim", taken.key]).exit_code == 0
+    assert not file.exists()
+
+
+def test_done_with_neither_file_nor_stdin_names_the_file_to_write(solo: Engine) -> None:
+    taken = session.take(TICKET, project=None)
+    result = runner.invoke(app, ["done", TICKET, "--claim", taken.key])
+    assert result.exit_code == 1
+    assert str(session.reply_file(solo.worktree)) in result.stderr
+
+
+def test_done_with_piped_stdin_still_works_and_leaves_no_file(
+    solo: Engine, spawned: list[list[str]]
+) -> None:
+    taken = session.take(TICKET, project=None)
+    result = runner.invoke(app, ["done", TICKET, "--claim", taken.key], input=json.dumps(WORK))
+    assert result.exit_code == 0, result.output
+    assert spawned == [["done", TICKET, "--project", SLUG]]
+
+
+def test_take_excludes_kengash_once_and_git_never_shows_the_reply(solo: Engine) -> None:
+    first = session.take(TICKET, project=None)
+    session.take(TICKET, project=None, claim=first.key)  # again: still one line
+    exclude = Path(
+        git(
+            solo.worktree, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude"
+        ).strip()
+    )
+    assert exclude.read_text(encoding="utf-8").splitlines().count("/.kengash") == 1
+    _write_reply(solo, json.dumps(WORK))
+    assert ".kengash" not in git(solo.worktree, "status", "--porcelain")

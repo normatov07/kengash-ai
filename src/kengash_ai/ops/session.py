@@ -6,6 +6,7 @@ so no agent's shell timeout matters. Review and shell steps stay on workers."""
 import json
 import re
 import secrets
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -55,7 +56,7 @@ from kengash_ai.ops import (
     thread,
 )
 from kengash_ai.ops.workspace import GATES
-from kengash_ai.store import documents, runtime
+from kengash_ai.store import documents, links, runtime
 from kengash_ai.store.files import atomic_write
 from kengash_ai.store.locks import locked
 from kengash_ai.store.paths import StorePaths
@@ -284,6 +285,7 @@ def _claim_session(
     except UserError:
         slots.release(paths, ticket.id)
         raise
+    links.ensure_excluded(job.repo)  # a reply left in `.kengash/` is never committed
     before = ticket.status
     again = doc.sections.get("Check output", "") if before == lifecycle.SESSION else ""
     ticket.mode = lifecycle.mode_of(resolved, ticket)
@@ -381,9 +383,9 @@ def brief(paths: StorePaths, slug: str, ticket_id: str, *, key: str, again: str 
         f"Work in: {job.worktree}",
         f"Load your role: kengash skills show --role {resolved.agents[role].skill} -p {slug}",
         f"Files: {', '.join(ticket.touches) or 'none named; the Scope says where'}",
-        f"Reply with JSON like this, in a reply.json outside the worktree and the repo "
-        f"(kengash commits every file in the worktree):\n```json\n{example}\n```",
-        f"Finish with: kengash done {ticket_id} --claim {key} < reply.json",
+        f"Write your reply JSON to {reply_file(job.worktree)} (kengash never commits it), "
+        f"like this:\n```json\n{example}\n```",
+        f"Finish with: kengash done {ticket_id} --claim {key}",
         f"Handed back (failing checks, a refused commit)? Take it again with: "
         f"kengash take {ticket_id} --claim {key}",
     ]
@@ -407,10 +409,24 @@ def _example(kind: str, open_ids: list[str]) -> str:
     return json.dumps(data, indent=2)
 
 
-def done(ticket_id: str, *, claim: str, reply: str, project: str | None) -> Done:
+def reply_file(worktree: Path) -> Path:
+    """Where a session writes its reply: inside the granted worktree, and `/.kengash` is in
+    the repo's info/exclude, so it is never committed."""
+    return worktree / ".kengash" / "reply.json"
+
+
+def done(
+    ticket_id: str,
+    *,
+    claim: str,
+    reply: str | None = None,
+    stdin: Callable[[], str | None] | None = None,
+    project: str | None,
+) -> Done:
     """Check a session's reply at once (claim, schema, a reply to every open finding), save
     it and start the detached `done` job; the checks, the commit and the next step run there,
-    whatever the agent's shell timeout."""
+    whatever the agent's shell timeout. The reply is `reply`, else the worktree's reply file
+    (removed once saved; a rejected one stays for a fix), else what `stdin` gives."""
     paths = StorePaths.default()
     slug, _ = records.locate_ticket(paths, ticket_id, project)
     resolved = settings.load(paths, slug)
@@ -423,7 +439,16 @@ def done(ticket_id: str, *, claim: str, reply: str, project: str | None) -> Done
             raise UserError(f"{ticket_id} is {ticket.status}; nothing to submit")
         if jobs.alive(paths, ticket_id) is not None:
             raise UserError(f"{ticket_id} is already submitted; run: kengash wait")
-        output = _parse(prompts.output_kind(hold.step, resolved), reply)
+        file = reply_file(steps.job_for(paths, slug, ticket_id).worktree)
+        from_file = reply is None and file.is_file()
+        if reply is None:
+            reply = file.read_text(encoding="utf-8") if from_file else (stdin or _none)()
+        if not reply or not reply.strip():
+            raise UserError(f"no reply: write your reply JSON to {file}, then run done again")
+        try:
+            output = _parse(prompts.output_kind(hold.step, resolved), reply)
+        except UserError as exc:
+            raise UserError(f"{exc} ({file})") if from_file else exc from None
         if (
             resolved.kind_of(hold.step) == "edit"
             and isinstance(output, WorkOutput)
@@ -433,6 +458,8 @@ def done(ticket_id: str, *, claim: str, reply: str, project: str | None) -> Done
             if missing:
                 raise UserError(f"answer every open finding: {', '.join(missing)}")
         atomic_write(_reply_path(paths, ticket_id), output.model_dump_json(indent=2) + "\n")
+        if from_file:
+            file.unlink(missing_ok=True)
         if ticket.status != running:  # a fix handed back: the step runs again
             ticket.status = running
             ticket.updated = utc_now()
@@ -442,6 +469,10 @@ def done(ticket_id: str, *, claim: str, reply: str, project: str | None) -> Done
         runtime.save_worker(paths, record)
         records.record(paths, f"kengash: done {ticket_id}")
     return Done(ticket_id, ticket.status, "wait", SUBMITTED)
+
+
+def _none() -> None:
+    return None
 
 
 def _own_hold(paths: StorePaths, ticket: Ticket, claim: str) -> SessionHold:
