@@ -4,6 +4,10 @@ All notable changes to this project are written here. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-06
+
+0.8.0 was never published to PyPI; 0.9.0 is the first release after 0.7.0 and includes it, so read [0.8.0] too when upgrading from 0.7.0.
+
 ### Added
 
 - Run modes: `mode: solo | lead | team` in SETTINGS.md, per project and recorded on each ticket when it is first claimed. `kengash init --mode` picks it (asked in a terminal), `kengash settings set KEY VALUE [-p PROJECT | --global]` changes it (comment-preserving, also in the UI's Settings), and `kengash doctor` warns about a project with no mode. Solo and lead tickets run in your own session; reviews always run as separate workers.
@@ -27,6 +31,10 @@ All notable changes to this project are written here. The format follows [Keep a
 - A plain `next`, `wait` or `status` inside a project folder now covers only that project. Add `--all` (or run it outside any project) for the old, every-project view.
 - New projects default to `solo`, so a loop leaves solo tickets for a session to `take` instead of starting workers. Projects registered before this release have no mode and read as `team`, as before; `kengash settings set mode team` keeps workers for a new one.
 - Run `kengash skills install --global` once to add the folder grant and the session rules. It never removes a rule of yours: if you allow `Bash(kengash:*)`, it says so, since that rule still lets every kengash command run unasked. Until then `doctor` and `take` report the grant as missing.
+
+### Security
+
+- The lock file moves `filelock` from 4.2.4 to 4.3.3, which fixes known vulnerabilities `make audit` reported in 4.2.4; installs resolve `filelock>=3.16` to the newest release as before.
 
 ## [0.8.0] - 2026-12-04
 
@@ -238,6 +246,7 @@ The first release.
 
 - The UI checks Host, Origin, a per-run token and an `X-Harness` header on changes, and sends a strict Content Security Policy with framing, sniffing and referrer protections.
 
+[0.9.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.9.0
 [0.8.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.8.0
 [0.7.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.7.0
 [0.6.0]: https://github.com/normatov07/kengash-ai/releases/tag/v0.6.0
