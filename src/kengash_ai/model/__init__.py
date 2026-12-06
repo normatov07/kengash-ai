@@ -22,7 +22,16 @@ from kengash_ai.model.errors import (
     UserError,
     WaitTimeout,
 )
-from kengash_ai.model.evals import EvalScenario, Expect, JournalMatch, RecordsExpect, SetupStep
+from kengash_ai.model.evals import (
+    EvalScenario,
+    Expect,
+    FindingMatch,
+    JournalMatch,
+    Probe,
+    ProbeExpect,
+    RecordsExpect,
+    SetupStep,
+)
 from kengash_ai.model.events import Event
 from kengash_ai.model.registry import ProjectEntry, Registry
 from kengash_ai.model.runtime import (
@@ -114,6 +123,7 @@ __all__ = [
     "Event",
     "Expect",
     "Finding",
+    "FindingMatch",
     "FindingReply",
     "FindingVerdict",
     "Folder",
@@ -139,6 +149,8 @@ __all__ = [
     "PlanMode",
     "PlanOutput",
     "PlanStatus",
+    "Probe",
+    "ProbeExpect",
     "Profile",
     "ProjectEntry",
     "ProviderOptions",

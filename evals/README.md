@@ -31,3 +31,20 @@ timeout_s: 900                        # per turn
 `{kg}` is how the run's agent types a kengash command (`/kengash:` on claude, `$kengash-` on codex, `/kengash-` on antigravity, which evals install as copies); `{agent}`, `{model}` and `{cli}` (`<agent>/<model>`) name the run's own conductor, so workers and reviewers can run on it too; `save:` adds more names.
 
 Each run gets its own store and scratch repo, installs the skills for its agent (none with `--baseline`), runs every turn headless on the agent's cheapest model, resuming its session, then checks `expect`; the first miss is the failure.
+
+## Probes
+
+`evals/<skill>/probes/<name>.yaml` (a role skill: `evals/roles/<role>/probes/`) proves one rule of a skill (SP24). `rule` is a phrase that finds exactly one rule (`kengash skills lint` fails when it finds none or two); `kengash skills lint --coverage` lists the rules no probe covers.
+
+```yaml
+skill: implement
+rule: "run the checks before you finish"   # a phrase inside one rule
+kind: role            # role: needs step and ticket; session: needs turn; contract: needs test
+step: implement
+ticket: ticket.md     # a fixture ticket file beside the probe, in store format
+expect: {contains: [checks], absent: [skipped], fields: {status: ok}}
+reps: 5
+```
+
+`kind: contract` is for a skill line that kengash's own code parses (a JSON field name, a handoff slot): `test: tests/test_x.py::test_y` names the unit test that proves it, lint checks the file holds `def test_y`, and the runner skips the probe.
+

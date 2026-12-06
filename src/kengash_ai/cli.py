@@ -31,6 +31,7 @@ from kengash_ai.ops import (
     loops,
     merging,
     plans,
+    probes,
     progress,
     projects,
     queue,
@@ -1841,6 +1842,22 @@ def _command_tree() -> set[str]:
     return names
 
 
+def _unprobed(root: Path) -> list[str]:
+    """`<skill>: unprobed: <first line of rule>` for each rule no probe covers."""
+    installed = sorted(
+        path.parent.name
+        for path in skills.packaged().glob("*/SKILL.md")
+        if path.parent.name not in skills.ROLES  # `plan` is both: a role resolves first
+    )
+    lines: list[str] = []
+    for name in [*skills.ROLES, *installed]:
+        text = probes.skill_body(probes.skill_path(name)).split("\n")
+        lines += [
+            f"{name}: unprobed: {text[r.start].strip()}" for r in probes.uncovered(root, name)
+        ]
+    return lines
+
+
 @skills_app.command("lint")
 def skills_lint(
     paths: Annotated[
@@ -1848,15 +1865,27 @@ def skills_lint(
         typer.Argument(help="SKILL.md files or folders; default: every packaged skill."),
     ] = None,
     as_json: AsJson = False,
+    coverage: Annotated[
+        bool, typer.Option("--coverage", help="Also print the rules no probe covers.")
+    ] = False,
+    probes_dir: Annotated[
+        Path | None, typer.Option("--dir", help="The evals folder; default: the checkout's.")
+    ] = None,
 ) -> None:
-    """Check skills against the writing standard; prints problems only."""
+    """Check skills against the writing standard, and their probe files; prints problems only."""
+    root = probes_dir or probes.PROBES_DIR
     with _errors():
         problems = skills.lint_skills(paths or [], commands=_command_tree())
+        if not paths and root.is_dir():
+            problems += probes.lint_probes(root)
+        unprobed = _unprobed(root) if coverage else []
     if as_json:
         typer.echo(json.dumps([dataclasses.asdict(p) for p in problems], indent=2))
     else:
         for problem in problems:
             typer.echo(f"{problem.path}: {problem.message}")
+    for line in unprobed:
+        typer.echo(line)
     if problems:
         raise typer.Exit(1)
 

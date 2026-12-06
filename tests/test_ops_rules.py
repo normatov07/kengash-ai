@@ -1,5 +1,6 @@
 """Rules: a skill split into single instructions, one found, one removed (SP24 spec §5)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from kengash_ai.model import UserError
 from kengash_ai.ops import rules as R
 
+_LIST_OR_ROW = re.compile(r"^\s*((\d+\.|[-*])\s|\|)")
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -79,5 +81,13 @@ def test_every_packaged_skill_splits() -> None:
         body = path.read_text(encoding="utf-8")
         found = R.rules(body)
         assert found, path
-        for i in range(len(found)):
+        lines = body.split("\n")
+        for i, rule in enumerate(found):
             assert len(R.without(body, i)) < len(body), (path, i)
+            if _LIST_OR_ROW.match(lines[rule.start]):
+                assert R.without(body, i).split("\n") == lines[: rule.start] + lines[rule.end :], (
+                    path,
+                    i,
+                )
+            if rule.end - rule.start == 1:
+                assert R.find(body, rule.text) == i, (path, i)
