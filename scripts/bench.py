@@ -44,6 +44,8 @@ READY = "in_queue/ready"
 WAIT_S = 300  # one `kengash wait`
 HIDDEN_S = 900  # the hidden checks
 NEAR = 3  # a finding this many lines from a seeded line finds it
+# review-call errors the skill under test can cause: a failed case, not an error (ruling R7c)
+SKILL_ERRORS = ("schema", "empty")
 TAIL = 400
 
 
@@ -83,8 +85,9 @@ class CaseResult:
     seconds: float = 0.0
     recall: float | None = None
     false_positives: int | None = None
-    # a review call's error (rate_limit, network, auth, crash, schema) and its detail: the case
-    # did not run, so `compare` leaves it out, as it does a skipped one (ruling R7)
+    # why the case could not be measured: a review call's error that is not the skill's (auth,
+    # rate_limit, network, timeout, crash, stuck, model), or a loop ticket left waiting for
+    # quota; `compare` leaves that run out, as a skipped case (rulings R7, R7a, R7b)
     error: str = ""
 
 
@@ -149,10 +152,14 @@ def roles_at(ref: str, folder: Path) -> Path:
     return folder
 
 
-def run(cases: Sequence[str] | None, *, ref: str | None, reps: int, out: Path) -> Path:
+def run(
+    cases: Sequence[str] | None, *, ref: str | None, reps: int, out: Path, keep: bool = False
+) -> Path:
     """Each case `reps` times, on the role skills of `ref` (the working tree's without one);
-    the results file, rewritten after each case. `complete` is false when a case timed out or
-    errored, or the run was interrupted; leftover workers are stopped either way."""
+    the results file in `out`, rewritten after each case. `complete` is false when a case
+    timed out or errored, or the run was interrupted; leftover workers are stopped either way.
+    The sandboxes live in one temporary folder outside any repo, so no worker loads a repo's
+    CLAUDE.md or AGENTS.md (ruling R9); it is removed at the end unless `keep`."""
     loaded = [load_case(name) for name in (cases or case_names())]
     if not loaded:
         raise UserError(f"no benchmark cases in {CASES_DIR}")
@@ -163,16 +170,17 @@ def run(cases: Sequence[str] | None, *, ref: str | None, reps: int, out: Path) -
     results: list[CaseResult] = []
     complete = False
     before = os.environ.get(skills.ROLES_ENV)
-    swap = Path(tempfile.mkdtemp(prefix="kengash-bench-roles-")) if ref else None
+    base = Path(tempfile.mkdtemp(prefix="kengash-bench-"))
+    print(f"sandboxes: {base}", flush=True)
     try:
-        if swap is not None and ref is not None:
-            os.environ[skills.ROLES_ENV] = str(roles_at(ref, swap / "roles"))
+        if ref:
+            os.environ[skills.ROLES_ENV] = str(roles_at(ref, base / "roles"))
         else:
             os.environ.pop(skills.ROLES_ENV, None)
         skills.roles_dir()  # a swapped folder missing a role stops here, named
         for case in loaded:
             for rep in range(1, reps + 1):
-                work = out / "work" / stem / f"{case.name}-{rep}"
+                work = base / f"{case.name}-{rep}"
                 try:
                     result = run_case(case, work=work)
                 finally:
@@ -189,9 +197,11 @@ def run(cases: Sequence[str] | None, *, ref: str | None, reps: int, out: Path) -
             os.environ.pop(skills.ROLES_ENV, None)
         else:
             os.environ[skills.ROLES_ENV] = before
-        if swap is not None:
-            shutil.rmtree(swap, ignore_errors=True)
         _write(path, label, complete, results)
+        if keep:
+            print(f"kept: {base}", flush=True)
+        else:
+            shutil.rmtree(base, ignore_errors=True)
     return path
 
 
@@ -251,15 +261,19 @@ def _loop(case: Case, box: Sandbox, work: Path) -> CaseResult:
     )
     merged = _merged(statuses)
     status = ", ".join(sorted(set(statuses.values()))) or "no tickets"
+    # a ticket asleep until the quota resets says nothing about the skills (ruling R7b)
+    quota = sorted(ticket for ticket, now in statuses.items() if now.endswith("/waiting_quota"))
+    error = f"rate_limit: {', '.join(quota)} waiting_quota" if quota else ""
     return CaseResult(
         case.name,
-        passed=merged and _hidden(case, box, work),
+        passed=not error and merged and _hidden(case, box, work),
         status=f"{why}: {status}" if why else status,
         rounds=sum(event.type == "ticket.recirculated" for event in journal.read(box.paths)),
         outside=[p for p in changed if not any(fnmatch.fnmatchcase(p, g) for g in case.allowed)],
         added_lines=added,
         tokens=sum(doc.meta.tokens for doc in tickets.values()),
         seconds=seconds,
+        error=error,
     )
 
 
@@ -367,13 +381,17 @@ def _review(case: Case, box: Sandbox, work: Path) -> CaseResult:
         )  # fmt: skip
         tokens += result.usage.tokens
         seconds = round(time.monotonic() - started, 1)
-        if result.error or not isinstance(result.output, ReviewOutput):
-            why = f"{result.error}: {result.detail}" if result.error else "schema: no review"
-            error = " ".join(why.split())[:TAIL]
+        output = result.output if isinstance(result.output, ReviewOutput) else None
+        if result.error in SKILL_ERRORS or (not result.error and output is None):
+            why = f"{result.error}: {result.detail}" if result.error else "schema: no review output"
+            status = " ".join(f"failed at {step}: {why}".split())[:TAIL]
+            return CaseResult(case.name, status=status, tokens=tokens, seconds=seconds)
+        if result.error or output is None:
+            error = " ".join(f"{result.error}: {result.detail}".split())[:TAIL]
             status = f"error at {step}"
             return CaseResult(case.name, status=status, tokens=tokens, seconds=seconds, error=error)
-        verdicts.append(f"{step} {result.output.verdict}")
-        for finding in result.output.findings:
+        verdicts.append(f"{step} {output.verdict}")
+        for finding in output.findings:
             found = finding.model_dump()
             found["file"] = _relative(finding.file, box.repo)
             findings.append(found)
@@ -411,9 +429,12 @@ def score_review(
 
 def compare(a: Path, b: Path) -> tuple[str, bool]:
     """The table of two results files, and whether B meets the acceptance rule: no case that
-    passed in A fails in B, the passing runs total no lower, and B ran every case A ran. A
-    case skipped or errored on either side is not compared: never a regression, never a pass,
-    in neither total (ruling R7)."""
+    passed in A fails in B, the passing runs total no lower, and B ran every case A ran.
+
+    An errored run (ruling R7) is dropped, never counted as a fail (R7a): a case passes when
+    most of its valid runs pass. A case skipped on either side, or with no valid run on one
+    side, is not compared: never a regression, never a pass. A case is in the totals only
+    when both sides have as many valid runs."""
     sides = [_load(a), _load(b)]
     named = [_by_case(side) for side in sides]
     names = list(dict.fromkeys([*named[0], *named[1]]))
@@ -425,35 +446,48 @@ def compare(a: Path, b: Path) -> tuple[str, bool]:
     for name in names:
         runs = [side.get(name, []) for side in named]
         skipped = [next((r["skipped"] for r in side if r.get("skipped")), "") for side in runs]
-        errors = [next((r["error"] for r in side if r.get("error")), "") for side in runs]
+        valid = [[r for r in side if not r.get("skipped") and not r.get("error")] for side in runs]
+        errors = [list(dict.fromkeys(r["error"] for r in side if r.get("error"))) for side in runs]
         cells = [
-            _cell(side, skip, err) for side, skip, err in zip(runs, skipped, errors, strict=True)
+            _cell(ok_runs, skip, bool(errs))
+            for ok_runs, skip, errs in zip(valid, skipped, errors, strict=True)
         ]
-        note = ""
-        if any(skipped) or any(errors):
-            why = dict.fromkeys(s for s in [*skipped, *errors] if s)
-            note = f"not compared: {' / '.join(why)}"
-        elif not runs[1] or not runs[0]:
-            note = f"not compared: not run in {'B' if not runs[1] else 'A'}"
+        notes: list[str] = []
+        if any(skipped):
+            notes.append(f"not compared: {' / '.join(dict.fromkeys(s for s in skipped if s))}")
+        elif not runs[0] or not runs[1]:
+            notes.append(f"not compared: not run in {'B' if not runs[1] else 'A'}")
             if not runs[1]:
                 lacking.append(name)
+        elif not valid[0] or not valid[1]:
+            notes.append(f"not compared: {' / '.join(dict.fromkeys(errors[0] + errors[1]))}")
         else:
-            compared += 1
-            passes = [sum(bool(r.get("passed")) for r in side) for side in runs]
-            totals = [total + n for total, n in zip(totals, passes, strict=True)]
-            held = [n * 2 > len(side) for n, side in zip(passes, runs, strict=True)]
+            passes = [sum(bool(r.get("passed")) for r in side) for side in valid]
+            held = [n * 2 > len(side) for n, side in zip(passes, valid, strict=True)]
             if held[0] and not held[1]:
-                note = "regression"
+                notes.append("regression")
                 regressions.append(name)
             elif held[1] and not held[0]:
-                note = "fixed"
-            note = ", ".join(part for part in (note, _review_note(runs)) if part)
-        tokens = "→".join(_mean(side, "tokens") for side in runs)
-        rounds = "→".join(_mean(side, "rounds") for side in runs)
+                notes.append("fixed")
+            if len(valid[0]) == len(valid[1]):
+                compared += 1
+                totals = [total + n for total, n in zip(totals, passes, strict=True)]
+            else:
+                counts = f"{len(valid[0])} valid runs in A, {len(valid[1])} in B"
+                notes.append(f"out of the totals: {counts}")
+            notes += [
+                f"{label} errors: {' / '.join(errs)}"
+                for label, errs in zip("AB", errors, strict=True)
+                if errs
+            ]
+            notes += [part for part in (_review_note(valid), _failed_note(valid)) if part]
+        tokens = "→".join(_mean(side, "tokens") for side in valid)
+        rounds = "→".join(_mean(side, "rounds") for side in valid)
+        note = "; ".join(notes)
         lines.append(f"{name:<18} {cells[0]:<9} {cells[1]:<9} {tokens:<17} {rounds:<9} {note}")
     for label, side in zip("AB", sides, strict=True):
         if not side.get("complete"):
-            lines.append(f"{label} is incomplete: interrupted, or a case timed out")
+            lines.append(f"{label} is incomplete: interrupted, or a case timed out or errored")
     noun = "case" if compared == 1 else "cases"
     lines.append(f"total: A {totals[0]}, B {totals[1]} passing over {compared} compared {noun}")
     reasons = [f"regression in {', '.join(regressions)}"] if regressions else []
@@ -481,21 +515,20 @@ def _by_case(data: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
     return found
 
 
-def _cell(runs: list[dict[str, Any]], skipped: str, error: str) -> str:
+def _cell(valid: list[dict[str, Any]], skipped: str, errored: bool) -> str:
+    """`skipped`, `error` (no valid run), `pass`/`fail` (one run), else `<passes>/<valid runs>`."""
     if skipped:
         return "skipped"
-    if error:
-        return "error"
-    if not runs:
-        return "-"
-    passes = sum(bool(result.get("passed")) for result in runs)
-    if len(runs) == 1:
+    if not valid:
+        return "error" if errored else "-"
+    passes = sum(bool(result.get("passed")) for result in valid)
+    if len(valid) == 1 and not errored:
         return "pass" if passes else "fail"
-    return f"{passes}/{len(runs)}"
+    return f"{passes}/{len(valid)}"
 
 
 def _mean(runs: list[dict[str, Any]], key: str) -> str:
-    values = [float(result.get(key) or 0) for result in runs if not result.get("skipped")]
+    values = [float(result.get(key) or 0) for result in runs]
     return f"{sum(values) / len(values):.0f}" if values else "-"
 
 
@@ -508,6 +541,18 @@ def _review_note(runs: list[list[dict[str, Any]]]) -> str:
     shown = "→".join(f"{sum(side) / len(side):.2f}" for side in recall)
     fps = "→".join(f"{sum(side) / len(side):.1f}" for side in wrong)
     return f"recall {shown}, false positives {fps}"
+
+
+def _failed_note(runs: list[list[dict[str, Any]]]) -> str:
+    """Why a review case failed without findings to score (its skill's `schema` or `empty`
+    reply: ruling R7c), A then B."""
+    found = [
+        f"{label}: {status}"
+        for label, side in zip("AB", runs, strict=True)
+        for status in dict.fromkeys(str(r.get("status") or "") for r in side)
+        if status.startswith("failed at ")
+    ]
+    return "; ".join(found)
 
 
 def _files(folder: Path) -> dict[str, str]:
@@ -583,6 +628,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     one.add_argument("--cases", default="", help="case names, comma-separated; default: all")
     one.add_argument("--reps", type=int, default=1, help="runs of each case")
     one.add_argument("--out", type=Path, default=RESULTS_DIR, help="the results folder")
+    one.add_argument(
+        "--keep", action="store_true", help="keep the sandboxes (stores, repos, worker logs)"
+    )
     two = commands.add_parser("compare", help="the table of two results files")
     two.add_argument("a", type=Path)
     two.add_argument("b", type=Path)
@@ -596,7 +644,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise UserError("--reps must be at least 1")
         signal.signal(signal.SIGTERM, _terminated)
         names = [name for name in re.split(r"[,\s]+", args.cases) if name] or None
-        path = run(names, ref=args.ref or None, reps=args.reps, out=args.out)
+        path = run(names, ref=args.ref or None, reps=args.reps, out=args.out, keep=args.keep)
     except KengashError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.exit_code

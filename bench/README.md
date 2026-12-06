@@ -9,12 +9,13 @@ It spends subscription quota, so `make check` never runs it. `tests/test_bench.p
 ```bash
 make bench                      # every case, on the working tree's role skills
 make bench REF=main             # the role skills as they are at main; everything else from the working tree
-make bench CASES=py-callers,plan-trap REPS=3
+make bench CASES=py-callers,plan-trap REPS=3 KEEP=1
 make bench-compare A=bench/results/<a>.json B=bench/results/<b>.json
 ```
 
 - `REF` swaps only `src/kengash_ai/roles/`. Each `<role>/SKILL.md` at that ref is written to a temporary folder that `KENGASH_ROLES_DIR` names, and every worker reads its role skill from there. The installed skills (`skills/`) are not swapped, because the benchmark drives workers and workers use only role skills.
-- Results go to `bench/results/<date>-<ref>.json` (`worktree` without a ref), rewritten after each case. Each case's sandbox stays under `bench/results/work/<date>-<ref>/<case>-<rep>/`, holding its store, repo, worker logs and `hidden.out`. The folder is git-ignored.
+- Results go to `bench/results/<date>-<ref>.json` (`worktree` without a ref), rewritten after each case. Only that file goes in the repo's folder, which is git-ignored.
+- The sandboxes go in one temporary folder outside any repo, whose path the run prints first (`sandboxes: …`): a claude worker loads every `CLAUDE.md` above its repo, and this checkout's would change between the runs compared. Each case's `<case>-<rep>/` holds its store, repo, worker logs and `hidden.out`. The folder is removed at the end; `KEEP=1` (`--keep`) keeps it.
 - A case whose `needs` are not on PATH is skipped, and the reason is recorded once: `needs go`.
 - A run that is interrupted (Ctrl-C or SIGTERM), or in which a case timed out or errored, writes `"complete": false`. Either way it stops every worker the sandbox store still lists.
 - `bench-compare` exits 0 when B meets the acceptance rule:
@@ -22,7 +23,7 @@ make bench-compare A=bench/results/<a>.json B=bench/results/<b>.json
   - B's total of passing runs is no lower than A's;
   - B ran every case that A ran.
 
-  A case skipped or errored on either side is "not compared": it is never a regression and never a pass, and it counts in neither total. A quota hit must never look like a skill regression. With `REPS`, a case passes when most of its runs pass.
+  A quota hit must never look like a skill regression, so an errored run is dropped, never counted as a fail. With `REPS`, a case passes when most of its valid runs pass. A case skipped on either side, or with no valid run on one side, is "not compared": it is never a regression and never a pass. A case counts in the totals only when both sides have as many valid runs; otherwise the note says it is out of the totals.
 
 ## A case
 
@@ -79,6 +80,7 @@ Every case gets the same setup, as `kengash skills eval` builds a sandbox:
   - `added_lines`: from `git diff --numstat` of `main` against the fixture;
   - `tokens`: the tickets' `tokens`;
   - `seconds`: the time from `run` to the end.
+- A ticket left at `waiting_quota` sets `error` (`rate_limit: <ticket id> waiting_quota`): the worker sleeps until the quota resets, which says nothing about the skills, so `compare` drops the run.
 
 **Review case.**
 - One ticket, with `change/` committed as its `kg(<id>)` commit.
@@ -87,4 +89,6 @@ Every case gets the same setup, as `kengash skills eval` builds a sandbox:
   - `recall`: the share of seeded lines that have a finding in the same file within 3 lines, at any severity;
   - `false_positives`: high and medium findings near no seeded line;
   - `passed`: recall is 1.0 and there is at most 1 false positive.
-- A call that errors (`rate_limit`, `network`, `auth`, `crash`, `schema`) stops the case unscored: `error` holds the kind and detail, `passed` is false, and the run is not complete. Re-run the case.
+- A call error stops the case:
+  - `schema` or `empty`, or no review output: the skill under test can cause these, so the case fails (`passed` false, `error` empty, the reason in `status` and in the compare note);
+  - any other kind (`auth`, `rate_limit`, `network`, `timeout`, `crash`, `stuck`, `model`): `error` holds the kind and detail, `passed` is false, the run is not complete, and `compare` drops the run. Re-run the case.

@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -157,7 +158,7 @@ def test_a_case_missing_its_toolchain_is_skipped_with_the_reason(
     assert data["complete"] is True
     assert [r["skipped"] for r in data["results"]] == ["needs kengash-no-such-tool"]
     assert not data["results"][0]["passed"] and not fake_clis.calls("claude")
-    assert not (tmp_path / "results" / "work").exists()  # no sandbox was built
+    assert [p.name for p in (tmp_path / "results").iterdir()] == [out.name]  # no sandbox
 
 
 def test_an_interrupted_run_writes_partial_results(
@@ -361,3 +362,80 @@ def test_compare_skips_cases_that_errored_on_either_side(tmp_path: Path) -> None
     assert "not compared: network: reset" in _row(table, "plan-trap")
     assert "regression" not in table and "fixed" not in table
     assert "total: A 1, B 1 passing over 1 compared case" in table
+
+
+def test_the_sandboxes_live_outside_the_repo_and_go_at_the_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # ruling R9: a claude worker walks up from its repo and loads any CLAUDE.md it finds
+    root = tmp_path / "cases"
+    _case(root, "one", LOOP.format(needs="[]"))
+    monkeypatch.setattr(bench, "CASES_DIR", root)
+    works: list[Path] = []
+
+    def fake_run_case(case: bench.Case, *, work: Path) -> bench.CaseResult:
+        work.mkdir(parents=True)
+        works.append(work)
+        return bench.CaseResult(case.name)
+
+    monkeypatch.setattr(bench, "run_case", fake_run_case)
+    out = bench.run(None, ref="HEAD", reps=1, out=tmp_path / "results")
+    (work,) = works
+    assert not work.resolve().is_relative_to(bench.REPO.resolve())
+    assert work.parent.name.startswith("kengash-bench-") and not work.parent.exists()
+    assert f"sandboxes: {work.parent}" in capsys.readouterr().out
+    assert [p.name for p in out.parent.iterdir()] == [out.name]  # only the results file
+    bench.run(None, ref=None, reps=1, out=tmp_path / "results", keep=True)
+    assert works[1].is_dir() and f"kept: {works[1].parent}" in capsys.readouterr().out
+
+
+def test_compare_drops_only_the_errored_reps(tmp_path: Path) -> None:
+    # ruling R7a: an error on the third rep does not hide two failed ones
+    a = _file(tmp_path, "a", [{"name": "py-callers", "passed": True}] * 3)
+    after = [{"name": "py-callers"}] * 2 + [{"name": "py-callers", "error": "rate_limit: x"}]
+    b = _file(tmp_path, "b", after, complete=False)
+    table, ok = bench.compare(a, b)
+    assert not ok
+    row = _row(table, "py-callers")
+    assert "regression" in row and "3/3" in row and "0/2" in row
+    assert "out of the totals: 3 valid runs in A, 2 in B" in row
+    assert "B errors: rate_limit: x" in row
+    assert "acceptance: not met (regression in py-callers)" in table
+
+
+def test_a_loop_case_waiting_for_quota_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_clis: FakeClis
+) -> None:
+    # ruling R7b: the worker sleeps at waiting_quota until the reset, an hour away
+    limited = fake_clis.fixture_json("claude/usage_limit.json")
+    limited["result"] = f"Claude AI usage limit reached|{int(time.time()) + 3600}"
+    fake_clis.queue("claude", stdout=json.dumps(limited), exit=1)
+    real = bench._drive
+    monkeypatch.setattr(bench, "_drive", lambda box, deadline: real(box, time.monotonic() + 10))
+    out = bench.run(["_smoke"], ref=None, reps=1, out=tmp_path / "results")
+    data = json.loads(out.read_text())
+    (result,) = data["results"]
+    assert result["status"] == "timeout: in_process/waiting_quota"
+    assert result["error"].startswith("rate_limit: ") and result["error"].endswith(" waiting_quota")
+    assert result["passed"] is False and data["complete"] is False
+
+
+def test_a_review_schema_error_is_a_failed_case(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_clis: FakeClis
+) -> None:
+    # ruling R7c: a reply the skill under test got wrong is the skill's failure, not an error
+    root = tmp_path / "cases"
+    _case(root, "seeded", REVIEW, {"repo/app.py": "x = 1\n", "change/app.py": CHANGE})
+    monkeypatch.setattr(bench, "CASES_DIR", root)
+    bad = {"verdict": "fail", "summary": "Bad.", "findings": []}  # a fail with no findings
+    fake_clis.queue("claude", stdout=fake_clis.claude_output(bad))
+    out = bench.run(["seeded"], ref=None, reps=1, out=tmp_path / "results")
+    data = json.loads(out.read_text())
+    (result,) = data["results"]
+    assert result["passed"] is False and result["error"] == ""
+    assert result["status"].startswith("failed at review_code: schema: ")
+    assert data["complete"] is True
+    before = _file(tmp_path, "a", [{"name": "seeded", "passed": True}])
+    table, ok = bench.compare(before, out)
+    assert not ok and "regression" in _row(table, "seeded")
+    assert "B: failed at review_code: schema" in _row(table, "seeded")

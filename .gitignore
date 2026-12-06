@@ -15,5 +15,5 @@ build/
 dist/
 *.egg-info/
 
-# benchmark results and sandboxes (SP24 spec §5.2)
+# benchmark results (SP24 spec §5.2); the sandboxes live in a temporary folder
 bench/results/

@@ -32,9 +32,10 @@ evals:
 	uv run kengash skills eval --all
 
 # fixed tickets through the real pipeline, scored by hidden checks (SP24 spec §5.2); spends
-# subscription quota. REF takes the role skills from a git ref; CASES and REPS narrow or repeat
+# subscription quota. REF takes the role skills from a git ref; CASES and REPS narrow or repeat;
+# KEEP=1 keeps the temporary sandboxes
 bench:
-	uv run python scripts/bench.py run $(if $(REF),--ref $(REF)) $(if $(CASES),--cases $(CASES)) $(if $(REPS),--reps $(REPS))
+	uv run python scripts/bench.py run $(if $(REF),--ref $(REF)) $(if $(CASES),--cases $(CASES)) $(if $(REPS),--reps $(REPS)) $(if $(KEEP),--keep)
 
 # the table of two results files, and whether B meets the acceptance rule
 bench-compare:
