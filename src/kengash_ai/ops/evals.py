@@ -46,6 +46,8 @@ CHEAPEST: dict[str, str | None] = {
     "codex": None,
     "antigravity": "gemini-4-hydrogen-low",  # agy retired gemini-3.8 (SP22)
 }
+# beyond the user's grant (`skills.install_grant`, in the sandbox's settings.local.json): a
+# headless run cannot answer a prompt, and plan, ticket and memory scenarios run write verbs
 CLAUDE_TOOLS = ("Read", "Grep", "Glob", "Bash(kengash:*)")
 # agy's allow-rules for the same, plus the read-only commands agy reaches for to look
 # around (a denied command ends a headless agy turn with no reply). agy checks each part of
@@ -214,16 +216,15 @@ def conductor_argv(
         argv += ["--setting-sources", "project,local", "--strict-mcp-config"]
         tools = list(CLAUDE_TOOLS)
         deny: list[str] = []
-        if worktrees is not None:  # a solo or lead session edits the sandbox's worktrees and
-            # writes its reply.json outside them and the repo (`//` marks an absolute path)
-            # (an `Edit` rule covers every built-in file-editing tool, `Write` included)
-            tools.append(f"Edit(/{worktrees}/**)")
+        if worktrees is not None:  # a solo or lead session edits the sandbox's worktrees
+            # under the user's own grant (`grant_sandbox`), and writes its reply.json outside
+            # them and the repo: that folder is the one edit the eval adds
             if reply_dir is not None:
-                tools.append(f"Edit(/{reply_dir}/**)")
+                tools.append(skills.edit_rule(reply_dir))
             # deny wins and the worktrees live in the store, so deny each other entry of it:
             # the conductor never edits plans, tickets or the journal (hard rule 4)
             if store is not None and store.is_dir():
-                deny = [f"Edit(/{e}/**)" for e in sorted(store.iterdir()) if e != worktrees]
+                deny = [skills.edit_rule(e) for e in sorted(store.iterdir()) if e != worktrees]
         argv += ["--permission-mode", "dontAsk", "--allowedTools", *tools]
         return [*argv, "--disallowedTools", *deny] if deny else argv
     if agent == "antigravity":
@@ -328,10 +329,11 @@ def run_scenario(
 
 
 def grant_sandbox(repo: Path, paths: StorePaths) -> None:
-    """Grant the sandbox store's worktrees to Claude Code in the scratch repo's
-    `.claude/settings.local.json` (loaded by `--setting-sources project,local`) and keep that
-    file out of git, so no commit or worktree carries it. Done for every claude scenario: a
-    team one never reads it."""
+    """Give Claude Code the user's grant over the sandbox store's worktrees (the folder, the
+    session's commands and edits inside it: `skills.install_grant`, the same helper) in the
+    scratch repo's `.claude/settings.local.json` (loaded by `--setting-sources
+    project,local`), and keep that file out of git, so no commit or worktree carries it.
+    Done for every claude scenario: a team one never edits there."""
     skills.install_grant(repo / ".claude" / "settings.local.json", paths.worktrees)
     exclude = repo / ".git" / "info" / "exclude"
     exclude.parent.mkdir(parents=True, exist_ok=True)

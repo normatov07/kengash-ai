@@ -392,7 +392,29 @@ def install_hooks(settings_path: Path, cli_name: str = CLI) -> str:
     return f"chat capture: added {' and '.join(HOOK_EVENTS)} hooks to {settings_path}"
 
 
-GRANT_ALLOW = "Bash(kengash:*)"
+# The commands a solo or lead session runs on its normal path (the user's ruling on SP23
+# review I1): one prefix rule each, so every other verb (settings set, approve, merge,
+# memory add, init, skills install, agent, workflow, plan and ticket commands) still asks.
+SESSION_VERBS = (
+    "take",
+    "done",
+    "release",
+    "next",
+    "wait",
+    "status",
+    "ps",
+    "thread",
+    "comment",
+    "run",
+    "loop",
+    "skills show",
+    "doctor",
+    "context",
+    "logs",  # `kengash logs <id> -f` watches a worker when no terminal tab opens
+)
+SESSION_ALLOW = (*(f"Bash(kengash {verb}:*)" for verb in SESSION_VERBS), "Bash(kengash --version)")
+TAKE_ALLOW = "Bash(kengash take:*)"
+BROAD_ALLOW = "Bash(kengash:*)"  # an earlier SP23 build's rule; `install_grant` replaces it
 GRANT_MISSING = (
     "Claude Code cannot edit kengash worktrees without asking; run: kengash skills install --global"
 )
@@ -406,10 +428,19 @@ def _worktrees() -> Path:
     return StorePaths.default().worktrees
 
 
+def edit_rule(folder: Path) -> str:
+    """The Claude Code rule that pre-approves edits (Write included) inside `folder`; `//`
+    marks an absolute path."""
+    return f"Edit(/{folder.absolute()}/**)"
+
+
 def install_grant(settings_path: Path, worktrees: Path) -> str:
-    """Let Claude Code edit kengash worktrees (SP23 spec §6.3): add the folder to
-    `permissions.additionalDirectories` and `Bash(kengash:*)` to `permissions.allow`; a note,
-    or "" when both were there. An unreadable file is left alone."""
+    """Let Claude Code work kengash tickets unasked (SP23 spec §6.3): add the folder to
+    `permissions.additionalDirectories`, and the session's commands (`SESSION_ALLOW`) and
+    the worktrees' `edit_rule` to `permissions.allow`, after the user's own rules, which keep
+    their order. The run that adds the session rules removes `Bash(kengash:*)`, exactly that
+    string (an earlier SP23 build wrote it), and says so; one the user adds back later stays.
+    A note, or "" when all was there. An unreadable file is left alone."""
     unread = f"{settings_path} could not be read, so the worktrees folder is not granted"
     try:
         text = settings_path.read_text(encoding="utf-8") if settings_path.exists() else "{}"
@@ -419,20 +450,34 @@ def install_grant(settings_path: Path, worktrees: Path) -> str:
     if not isinstance(data, dict) or not isinstance(data.get("permissions", {}), dict):
         return unread
     permissions = data.setdefault("permissions", {})
-    wanted = {"additionalDirectories": str(worktrees), "allow": GRANT_ALLOW}
+    wanted = {
+        "additionalDirectories": [str(worktrees)],
+        "allow": [*SESSION_ALLOW, edit_rule(worktrees)],
+    }
     if not all(isinstance(permissions.get(key, []), list) for key in wanted):
         return unread
+    allow = permissions.setdefault("allow", [])
+    removed = BROAD_ALLOW in allow and any(rule not in allow for rule in SESSION_ALLOW)
+    if removed:  # the migration run: the session rules replace the broad one
+        allow[:] = [rule for rule in allow if rule != BROAD_ALLOW]
     added = False
-    for key, value in wanted.items():
+    for key, values in wanted.items():
         entries = permissions.setdefault(key, [])
-        if value not in entries:
-            entries.append(value)
-            added = True
-    if not added:
+        for value in values:
+            if value not in entries:
+                entries.append(value)
+                added = True
+    if not (added or removed):
         return ""
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(settings_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-    return f"worktrees: granted {worktrees} and {GRANT_ALLOW} in {settings_path}"
+    note = (
+        f"worktrees: granted {worktrees}, edits inside it and the session's kengash commands "
+        f"(take, done, wait and the rest) in {settings_path}; other kengash commands still ask"
+    )
+    if removed:
+        note += f"; removed {BROAD_ALLOW}, which an earlier build added; your other rules stay"
+    return note
 
 
 def codex_grant(config_path: Path, worktrees: Path) -> str:
@@ -468,34 +513,55 @@ def _normal(path: str) -> Path:
         return Path(path)
 
 
+def _edit_folder(rule: str) -> str | None:
+    """The folder an `Edit(//abs/**)` or `Edit(~/…/**)` rule covers; None for any other
+    rule, a path relative to its settings file among them."""
+    if not (rule.startswith("Edit(") and rule.endswith(")")):
+        return None
+    inner = rule[len("Edit(") : -1].removesuffix("**").rstrip("/")
+    if inner.startswith("//"):
+        return inner[1:]
+    return inner if inner.startswith("~/") else None
+
+
+def _listed(files: Sequence[Path], key: str) -> list[str]:
+    """Every text entry of `permissions.<key>` across `files`, which Claude Code merges."""
+    found: list[str] = []
+    for path in files:
+        try:
+            listed = json.loads(path.read_text(encoding="utf-8"))["permissions"][key]
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if isinstance(listed, list):
+            found += [entry for entry in listed if isinstance(entry, str) and entry]
+    return found
+
+
 def grant_missing(
     agent: str, *, home: Path | None = None, project: Path | None = None
 ) -> str | None:
-    """The warning when `agent` cannot edit kengash worktrees unasked: only Claude Code,
-    whose settings must list the folder (or a folder above it). Its user settings count, and
-    so do the `project` folder's `.claude/settings.json` and `settings.local.json` (ruling
-    R21); None otherwise."""
+    """The warning when `agent` cannot work kengash tickets unasked: only Claude Code, whose
+    settings must list the worktrees folder (or a folder above it) in `additionalDirectories`,
+    an `Edit` rule over it, and `Bash(kengash take:*)` (or the broad `Bash(kengash:*)`), each
+    path normalised. Its user settings count, and so do the `project` folder's
+    `.claude/settings.json` and `settings.local.json`, merged as Claude Code merges them
+    (ruling R21); None otherwise."""
     if agent != "claude":
         return None
     files = [(home or home_folder()) / ".claude" / "settings.json"]
     if project is not None:
         files += [project / ".claude" / name for name in ("settings.json", "settings.local.json")]
     wanted = _normal(str(_worktrees()))
-    for path in files:
-        try:
-            listed = json.loads(path.read_text(encoding="utf-8"))["permissions"][
-                "additionalDirectories"
-            ]
-        except (OSError, ValueError, KeyError, TypeError):
-            continue
-        if not isinstance(listed, list):
-            continue
-        for entry in listed:
-            if isinstance(entry, str) and entry:
-                folder = _normal(entry)
-                if folder == wanted or folder in wanted.parents:
-                    return None
-    return GRANT_MISSING
+
+    def covers(folder: str) -> bool:
+        found = _normal(folder)
+        return found == wanted or found in wanted.parents
+
+    allow = _listed(files, "allow")
+    folder = any(covers(entry) for entry in _listed(files, "additionalDirectories"))
+    edits = any(covers(path) for rule in allow if (path := _edit_folder(rule)) is not None)
+    take = TAKE_ALLOW in allow or BROAD_ALLOW in allow
+    return None if folder and edits and take else GRANT_MISSING
 
 
 def plugin_manifest() -> dict[str, object]:

@@ -126,14 +126,17 @@ def take(
     project: str | None,
     take_over: bool = False,
     claim: str | None = None,
+    keep_lease: bool = False,
 ) -> Taken:
     """Claim a solo or lead ticket's read or edit step for the calling session and build its
     brief; with no id, the first ticket `next` offers a session in scope. A ticket a live
     session holds needs its `claim` key or `take_over`. A ticket whose next step is a
-    review, a shell step or a solo escalation round starts its worker instead."""
+    review, a shell step or a solo escalation round starts its worker instead. With
+    `keep_lease` (a scope from the folder), a bare take looks through the conductor's loop
+    lease's scope (ruling R24)."""
     paths = StorePaths.default()
     me = conductors.conductor()
-    if ticket_id is None:  # a conductor's loop lease sets what a bare take looks through (R24)
+    if ticket_id is None and keep_lease:
         project = leases.loop_scope(paths, project, me)
     if (missing := skills.grant_missing(me.agent)) is not None:
         # a grant in the ticket's own repo (project or local settings) counts too (ruling R21)

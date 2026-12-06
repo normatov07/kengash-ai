@@ -812,7 +812,8 @@ def show_next(project: Every = None, all_: AllProjects = False, as_json: AsJson 
     """Tickets that can start now, in the order to start them."""
     with _errors():
         scope, _ = _scope(project, all_)
-        found = queue.next_tickets(scope)  # a conductor's loop lease may widen it (R24)
+        # a scope from the folder never narrows a conductor's loop; `-p`/`--all` do (R24)
+        found = queue.next_tickets(scope, keep_lease=project is None and not all_)
         label = workspace.scope_line(found.scope)
     if as_json:
         _emit_json(found)
@@ -1021,7 +1022,10 @@ def take(
     no id, the scope line comes first."""
     with _errors():
         scope = project if ticket_id is not None else _scope(project, all_)[0]
-        taken = session.take(ticket_id, project=scope, take_over=take_over, claim=claim)
+        keep = project is None and not all_  # a scope from the folder (R24)
+        taken = session.take(
+            ticket_id, project=scope, take_over=take_over, claim=claim, keep_lease=keep
+        )
         label = workspace.scope_line(taken.scope) if ticket_id is None else ""
     if as_json:
         _emit_json(taken)
@@ -1203,7 +1207,8 @@ def wait(
     on a timeout, one progress line per running ticket."""
     with _errors():
         scope, _ = _scope(project, all_)
-        result = waiting.wait(scope, timeout=timeout)  # a conductor keeps its lease's (R24)
+        keep = project is None and not all_  # a scope from the folder keeps the loop's (R24)
+        result = waiting.wait(scope, timeout=timeout, keep_lease=keep)
         label = workspace.scope_line(result.scope)
     if as_json:
         _emit_json(result)

@@ -81,7 +81,7 @@ Each project has a mode, chosen at `kengash init` (`--mode`) and changed with `k
 - **lead**: your session leads and helpers work tickets in parallel.
 - **team**: a detached worker per step, many in parallel, as before.
 
-Reviews always run as separate workers. Every ticket keeps one review thread (`kengash thread <id>`, `kengash comment <id> "<text>"`): findings with the reason and the fix, the implementer's replies and the reviewers' verdicts. A disputed finding waits for your ruling (`kengash approve <id> --note "<text>"` or `--drop`). Inside a project's folder, `next`, `wait`, `status` and the other loop commands cover only that project; add `--all` for every project. Run `kengash skills install --global` once so Claude Code may edit kengash worktrees without prompts.
+Reviews always run as separate workers. Every ticket keeps one review thread (`kengash thread <id>`, `kengash comment <id> "<text>"`): findings with the reason and the fix, the implementer's replies and the reviewers' verdicts. A disputed finding waits for your ruling (`kengash approve <id> --note "<text>"` or `--drop`). Inside a project's folder, `next`, `wait`, `status` and the other loop commands cover only that project; add `--all` for every project. Run `kengash skills install --global` once so Claude Code may run a session's kengash commands (`take`, `done`, `wait` and the like) and edit inside `~/.kengash/worktrees` without prompts; edits elsewhere and other kengash commands (`approve`, `merge`, `settings set`, …) still ask.
 
 ## Commands
 

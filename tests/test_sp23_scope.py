@@ -208,3 +208,39 @@ def test_wait_in_a_worktree_keeps_a_global_lease(
     # display-only commands keep the folder's scope (spec §6.8)
     shown = run_in(monkeypatch, places["worktree"], ["status"])
     assert shown.stdout.splitlines()[0] == "scope: payments-api"
+
+
+def test_an_explicit_scope_moves_the_lease(
+    monkeypatch: pytest.MonkeyPatch,
+    places: dict[str, Path],
+    tmp_path: Path,
+    run_git: Callable[..., str],
+    store_paths: StorePaths,
+) -> None:
+    other = tmp_path / "code" / "Other"
+    other.mkdir(parents=True)
+    run_git(other, "init", "-q", "-b", "main")
+    run_git(other, "commit", "-q", "--allow-empty", "-m", "init")
+    init_project(other)
+    both = sorted(load_registry(store_paths).projects)
+    me = Conductor(os.getpid(), "claude", process_name(os.getpid()) or "", True)
+    monkeypatch.setattr(conductors, "conductor", lambda: me)
+    assert run_in(monkeypatch, places["not_git"], ["loop", "claim"]).exit_code == 0
+    # `-p` is the user's word: the loop narrows to that project (ruling R24, adjusted)
+    for args in (["wait", "--timeout", "0", "-p", "payments-api"], ["next", "-p", "payments-api"]):
+        found = run_in(monkeypatch, places["worktree"], args)
+        assert found.stdout.splitlines()[0] == "scope: payments-api", args
+        lease = runtime.load_lease(store_paths, me.pid)
+        assert lease is not None and (lease.project, lease.projects) == (
+            "payments-api",
+            ["payments-api"],
+        )
+    # with no flag a held lease is kept, however narrow, wherever the command runs
+    kept = run_in(monkeypatch, places["not_git"], ["wait", "--timeout", "0"])
+    assert kept.stdout.splitlines()[0] == "scope: payments-api"
+    # `--all` widens it again, even inside one project's worktree
+    for args in (["wait", "--timeout", "0", "--all"], ["next", "--all"]):
+        found = run_in(monkeypatch, places["worktree"], args)
+        assert found.stdout.splitlines()[0] == "scope: all (2 projects)", args
+        lease = runtime.load_lease(store_paths, me.pid)
+        assert lease is not None and (lease.project, sorted(lease.projects)) == (None, both)

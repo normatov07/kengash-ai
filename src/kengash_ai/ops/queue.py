@@ -72,14 +72,15 @@ def _needs_someone(ticket: Ticket) -> bool:
     return ticket.status == "in_queue/parked"
 
 
-def next_tickets(project: str | None = None) -> Queue:
-    """Tickets to start now, in start order: of every project, or of the named one; a
-    conductor that holds a loop lease gets its lease's scope (ruling R24). Dead workers are
-    failed first and the conductor is pinged."""
+def next_tickets(project: str | None = None, *, keep_lease: bool = False) -> Queue:
+    """Tickets to start now, in start order: of every project, or of the named one; with
+    `keep_lease` (a scope from the folder), a conductor that holds a loop lease gets its
+    lease's scope (ruling R24). Dead workers are failed first and the conductor is pinged."""
     paths = StorePaths.default()
     waiting.check_workers(paths)
     me = conductors.conductor()
-    project = leases.loop_scope(paths, project, me)
+    if keep_lease:
+        project = leases.loop_scope(paths, project, me)
     waiting.ping(paths, project, me)
     found = compute(paths, project)
     found.scope = project or "all"

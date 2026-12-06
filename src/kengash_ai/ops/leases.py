@@ -171,10 +171,10 @@ def refresh(paths: StorePaths, me: Conductor) -> None:
 
 
 def loop_scope(paths: StorePaths, project: str | None, me: Conductor) -> str | None:
-    """What a detected conductor's `wait`, `next` and bare `take` cover (ruling R24): its own
-    lease's scope, whatever folder it runs in and whatever it names, so a session that `cd`s
-    into a ticket's worktree never narrows its loop; only `loop claim` and `loop release`
-    change a lease. Any other caller gets `project`."""
+    """What a detected conductor's `wait`, `next` and bare `take` cover when no `-p` or
+    `--all` names a scope (ruling R24): its own lease's scope, whatever folder it runs in,
+    so a session that `cd`s into a ticket's worktree never narrows its loop. A named scope
+    is the user's word and is used as given. Any other caller gets `project`."""
     own = _own(paths, me) if me.detected else None
     return project if own is None else own.project
 

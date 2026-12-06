@@ -18,7 +18,26 @@ from kengash_ai.ops import projects, session, skills
 from kengash_ai.store import StorePaths
 
 REAL = skills.grant_missing
-ALLOW = "Bash(kengash:*)"
+BROAD = "Bash(kengash:*)"  # what an earlier SP23 build allowed: every kengash command
+# the user's ruling (SP23 review I1): a session's own commands only; every other verb asks
+SESSION = [
+    "Bash(kengash take:*)",
+    "Bash(kengash done:*)",
+    "Bash(kengash release:*)",
+    "Bash(kengash next:*)",
+    "Bash(kengash wait:*)",
+    "Bash(kengash status:*)",
+    "Bash(kengash ps:*)",
+    "Bash(kengash thread:*)",
+    "Bash(kengash comment:*)",
+    "Bash(kengash run:*)",
+    "Bash(kengash loop:*)",
+    "Bash(kengash skills show:*)",
+    "Bash(kengash doctor:*)",
+    "Bash(kengash context:*)",
+    "Bash(kengash logs:*)",
+    "Bash(kengash --version)",
+]
 MISSING = (
     "Claude Code cannot edit kengash worktrees without asking; run: kengash skills install --global"
 )
@@ -29,13 +48,109 @@ def _read(path: Path) -> dict[str, object]:
     return data
 
 
-def test_grant_adds_folder_and_allow_rule_once(tmp_path: Path) -> None:
+def _edit(folder: Path) -> str:
+    return f"Edit(/{folder}/**)"  # `//` marks an absolute path in a Claude Code rule
+
+
+def _granted(
+    target: Path, worktrees: Path, *, folders: list[str] | None = None, allow: list[str]
+) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    listed = {"additionalDirectories": folders or [str(worktrees)], "allow": allow}
+    target.write_text(json.dumps({"permissions": listed}), encoding="utf-8")
+
+
+def test_grant_adds_folder_session_commands_and_worktree_edits_once(tmp_path: Path) -> None:
     target, worktrees = tmp_path / ".claude" / "settings.json", tmp_path / "wt"
-    assert skills.install_grant(target, worktrees) != ""
+    note = skills.install_grant(target, worktrees)
+    assert note.startswith(f"worktrees: granted {worktrees}") and "removed" not in note
     permissions = _read(target)["permissions"]
-    assert permissions == {"additionalDirectories": [str(worktrees)], "allow": [ALLOW]}
+    assert permissions == {
+        "additionalDirectories": [str(worktrees)],
+        "allow": [*SESSION, _edit(worktrees)],
+    }
     assert skills.install_grant(target, worktrees) == ""
     assert _read(target)["permissions"] == permissions
+
+
+def test_grant_replaces_the_broad_rule_and_keeps_the_users_rules_in_order(
+    tmp_path: Path,
+) -> None:
+    target, worktrees = tmp_path / "settings.json", tmp_path / "wt"
+    mine = ["Bash(ls:*)", BROAD, "Bash(kengash approve:*)", "Read(~/notes/**)", "Bash(kengash *)"]
+    _granted(target, worktrees, allow=mine)
+    note = skills.install_grant(target, worktrees)
+    assert f"removed {BROAD}" in note and "other rules" in note
+    kept = ["Bash(ls:*)", "Bash(kengash approve:*)", "Read(~/notes/**)", "Bash(kengash *)"]
+    assert _read(target)["permissions"] == {
+        "additionalDirectories": [str(worktrees)],
+        "allow": [*kept, *SESSION, _edit(worktrees)],
+    }
+    assert skills.install_grant(target, worktrees) == ""  # a second run changes nothing
+    # once the session rules are there, a broad rule the user adds back is theirs to keep
+    data = _read(target)
+    data["permissions"]["allow"].append(BROAD)  # type: ignore[index]
+    target.write_text(json.dumps(data), encoding="utf-8")
+    assert skills.install_grant(target, worktrees) == ""
+    assert BROAD in _read(target)["permissions"]["allow"]  # type: ignore[index]
+
+
+def test_the_grant_is_missing_without_its_edit_rule_or_take_rule(
+    store_paths: StorePaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "h"
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    target, worktrees = home / ".claude" / "settings.json", store_paths.worktrees
+    take, edit = "Bash(kengash take:*)", _edit(worktrees)
+    _granted(target, worktrees, allow=[BROAD])  # what an earlier SP23 build wrote
+    assert skills.grant_missing("claude") == MISSING  # it re-runs `skills install --global`
+    _granted(target, worktrees, allow=[take])
+    assert skills.grant_missing("claude") == MISSING
+    _granted(target, worktrees, allow=[edit])
+    assert skills.grant_missing("claude") == MISSING
+    _granted(target, worktrees, folders=[str(tmp_path / "x")], allow=[take, edit])
+    assert skills.grant_missing("claude") == MISSING
+    for broad_or_take in (take, BROAD):  # either rule lets `take` run unasked
+        _granted(target, worktrees, allow=[broad_or_take, edit])
+        assert skills.grant_missing("claude") is None, broad_or_take
+
+
+def test_the_edit_rule_is_read_like_the_folder(
+    store_paths: StorePaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "h"
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    monkeypatch.setenv("HOME", str(home))
+    worktrees = store_paths.worktrees
+    worktrees.mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(worktrees)
+    target = home / ".claude" / "settings.json"
+    forms = [_edit(worktrees), _edit(link), _edit(worktrees.parent), f"Edit(/{worktrees}/)"]
+    if worktrees.is_relative_to(home):
+        forms.append(f"Edit(~/{worktrees.relative_to(home)}/**)")
+    for form in forms:
+        _granted(target, worktrees, allow=["Bash(kengash take:*)", form])
+        assert skills.grant_missing("claude") is None, form
+    for form in (_edit(tmp_path / "other"), "Edit(wt/**)", f"Write(/{worktrees}/**)"):
+        _granted(target, worktrees, allow=["Bash(kengash take:*)", form])
+        assert skills.grant_missing("claude") == MISSING, form
+
+
+def test_the_grant_may_span_the_users_and_the_projects_settings(
+    store_paths: StorePaths, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, project = tmp_path / "h", tmp_path / "proj"
+    monkeypatch.setattr(skills, "home_folder", lambda: home)
+    monkeypatch.setattr(skills, "grant_missing", REAL)
+    worktrees = store_paths.worktrees
+    _granted(home / ".claude" / "settings.json", worktrees, allow=["Bash(kengash take:*)"])
+    local = project / ".claude" / "settings.local.json"
+    _granted(local, worktrees, folders=[str(tmp_path / "x")], allow=[_edit(worktrees)])
+    assert skills.grant_missing("claude", project=project) is None  # Claude Code merges them
+    assert skills.grant_missing("claude") == MISSING
 
 
 def test_grant_keeps_existing_permissions(tmp_path: Path) -> None:
@@ -45,7 +160,7 @@ def test_grant_keeps_existing_permissions(tmp_path: Path) -> None:
             {
                 "model": "opus",
                 "permissions": {
-                    "allow": ["Bash(ls:*)", ALLOW],
+                    "allow": ["Bash(ls:*)", *SESSION],
                     "deny": ["Bash(rm:*)"],
                     "additionalDirectories": ["/data"],
                 },
@@ -57,7 +172,7 @@ def test_grant_keeps_existing_permissions(tmp_path: Path) -> None:
     data = _read(target)
     assert data["model"] == "opus"
     assert data["permissions"] == {
-        "allow": ["Bash(ls:*)", ALLOW],
+        "allow": ["Bash(ls:*)", *SESSION, _edit(worktrees)],
         "deny": ["Bash(rm:*)"],
         "additionalDirectories": ["/data", str(worktrees)],
     }
@@ -174,15 +289,11 @@ def test_grant_check_normalises_listed_folders(
     ]
     if store_paths.worktrees.is_relative_to(home):
         forms.append("~/" + str(store_paths.worktrees.relative_to(home)))
+    rules = ["Bash(kengash take:*)", _edit(store_paths.worktrees)]
     for form in forms:
-        settings_file.write_text(
-            json.dumps({"permissions": {"additionalDirectories": [form]}}), encoding="utf-8"
-        )
+        _granted(settings_file, store_paths.worktrees, folders=[form], allow=rules)
         assert skills.grant_missing("claude") is None, form
-    settings_file.write_text(
-        json.dumps({"permissions": {"additionalDirectories": [str(tmp_path / "other")]}}),
-        encoding="utf-8",
-    )
+    _granted(settings_file, store_paths.worktrees, folders=[str(tmp_path / "other")], allow=rules)
     assert skills.grant_missing("claude") == MISSING
 
 
@@ -194,10 +305,8 @@ def test_tilde_form_counts_as_granted(tmp_path: Path, monkeypatch: pytest.Monkey
     monkeypatch.setattr(skills, "grant_missing", REAL)
     target = home / ".claude" / "settings.json"
     target.parent.mkdir(parents=True)
-    target.write_text(
-        json.dumps({"permissions": {"additionalDirectories": ["~/.kengash/worktrees"]}}),
-        encoding="utf-8",
-    )
+    rules = ["Bash(kengash take:*)", "Edit(~/.kengash/worktrees/**)"]
+    _granted(target, home / ".kengash" / "worktrees", folders=["~/.kengash/worktrees"], allow=rules)
     assert skills.grant_missing("claude") is None
 
 
@@ -266,7 +375,9 @@ def test_eval_sandbox_grant_is_local_and_ignored(
     assert exclude.count(".claude/settings.local.json") == 1
 
 
-def test_eval_conductor_edits_only_worktrees_and_reply_folder(tmp_path: Path) -> None:
+def test_eval_conductor_edits_only_worktrees_and_reply_folder(
+    store_paths: StorePaths, tmp_path: Path
+) -> None:
     from kengash_ai.ops import evals
 
     plain = evals.conductor_argv("claude", "/kengash:loop", model=None, session=None)
@@ -285,10 +396,13 @@ def test_eval_conductor_edits_only_worktrees_and_reply_folder(tmp_path: Path) ->
         store=store,
     )
     allowed = argv[argv.index("--allowedTools") + 1 : argv.index("--disallowedTools")]
-    assert [a for a in allowed if a.startswith("Edit(")] == [
-        f"Edit(/{store / 'worktrees'}/**)",
-        f"Edit(/{tmp_path / 'reply'}/**)",
-    ]
+    # the worktrees' edits come from the user's grant in settings.local.json, as for a user
+    assert [a for a in allowed if a.startswith("Edit(")] == [f"Edit(/{tmp_path / 'reply'}/**)"]
+    repo = tmp_path / "scratch"
+    (repo / ".git" / "info").mkdir(parents=True)
+    evals.grant_sandbox(repo, store_paths)
+    local = _read(repo / ".claude" / "settings.local.json")["permissions"]
+    assert local["allow"] == [*SESSION, _edit(store_paths.worktrees)]  # type: ignore[index]
     denied = argv[argv.index("--disallowedTools") + 1 :]
     assert denied == [f"Edit(/{store / n}/**)" for n in ("journal", "projects", "registry.yaml")]
 
