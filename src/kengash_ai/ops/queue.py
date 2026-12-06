@@ -6,7 +6,7 @@ from functools import cache
 
 from kengash_ai import scheduler, settings, workflow
 from kengash_ai.model import Doc, Folder, Gate, Mode, ProviderStatus, Settings, Ticket, split_cli
-from kengash_ai.ops import agents, conductors, lifecycle, records, slots, waiting
+from kengash_ai.ops import agents, conductors, leases, lifecycle, records, slots, waiting
 from kengash_ai.ops.workspace import GATES
 from kengash_ai.store import runtime
 from kengash_ai.store.paths import StorePaths
@@ -73,12 +73,17 @@ def _needs_someone(ticket: Ticket) -> bool:
 
 
 def next_tickets(project: str | None = None) -> Queue:
-    """Tickets to start now, in start order: of every project, or of the named one. Dead
-    workers are failed first and the conductor is pinged."""
+    """Tickets to start now, in start order: of every project, or of the named one; a
+    conductor that holds a loop lease gets its lease's scope (ruling R24). Dead workers are
+    failed first and the conductor is pinged."""
     paths = StorePaths.default()
     waiting.check_workers(paths)
-    waiting.ping(paths, project)
-    return compute(paths, project)
+    me = conductors.conductor()
+    project = leases.loop_scope(paths, project, me)
+    waiting.ping(paths, project, me)
+    found = compute(paths, project)
+    found.scope = project or "all"
+    return found
 
 
 def compute(paths: StorePaths, project: str | None) -> Queue:

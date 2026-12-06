@@ -811,9 +811,9 @@ def show_status(project: Every = None, all_: AllProjects = False, as_json: AsJso
 def show_next(project: Every = None, all_: AllProjects = False, as_json: AsJson = False) -> None:
     """Tickets that can start now, in the order to start them."""
     with _errors():
-        scope, label = _scope(project, all_)
-        found = queue.next_tickets(scope)
-        found.scope = scope or "all"
+        scope, _ = _scope(project, all_)
+        found = queue.next_tickets(scope)  # a conductor's loop lease may widen it (R24)
+        label = workspace.scope_line(found.scope)
     if as_json:
         _emit_json(found)
         return
@@ -1014,9 +1014,9 @@ def take(
     """Take a solo or lead ticket's step into this session and print its brief (SP23); with
     no id, the scope line comes first."""
     with _errors():
-        scope, label = (project, "") if ticket_id is not None else _scope(project, all_)
+        scope = project if ticket_id is not None else _scope(project, all_)[0]
         taken = session.take(ticket_id, project=scope, take_over=take_over, claim=claim)
-        taken.scope = taken.project if ticket_id is not None else scope or "all"
+        label = workspace.scope_line(taken.scope) if ticket_id is None else ""
     if as_json:
         _emit_json(taken)
         return
@@ -1196,9 +1196,9 @@ def wait(
     """Block until a ticket or a plan review needs the conductor; `idle` when nothing runs;
     on a timeout, one progress line per running ticket."""
     with _errors():
-        scope, label = _scope(project, all_)
-        result = waiting.wait(scope, timeout=timeout)
-        result.scope = scope or "all"
+        scope, _ = _scope(project, all_)
+        result = waiting.wait(scope, timeout=timeout)  # a conductor keeps its lease's (R24)
+        label = workspace.scope_line(result.scope)
     if as_json:
         _emit_json(result)
     elif result.events:

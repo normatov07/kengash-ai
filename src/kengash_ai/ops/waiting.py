@@ -100,11 +100,26 @@ def wait(project: str | None, *, timeout: float, poll_s: float = 1.0) -> WaitRes
     """Block until a ticket in scope needs the conductor or becomes ready; each event is
     reported once. A conductor found by process name holds the scope's loop lease (taking
     it if free); any other caller takes none. Both get LoopBusy (exit 6) while another
-    conductor's live lease covers the scope, so two conductors never share events."""
+    conductor's live lease covers the scope, so two conductors never share events. A
+    conductor that holds a lease waits on its lease's scope, never `project` (ruling R24)."""
     paths = StorePaths.default()
+    me = conductors.conductor()
+    project = leases.loop_scope(paths, project, me)
+    result = _wait(paths, project, me, timeout=timeout, poll_s=poll_s)
+    result.scope = project or "all"
+    return result
+
+
+def _wait(
+    paths: StorePaths,
+    project: str | None,
+    me: conductors.Conductor,
+    *,
+    timeout: float,
+    poll_s: float,
+) -> WaitResult:
     slugs = records.scope(paths, project)
     scope = project or "all"
-    me = conductors.conductor()
     if me.detected:
         leases.claim(paths, project, me)
     else:

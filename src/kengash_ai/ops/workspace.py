@@ -88,6 +88,11 @@ def scope_label(paths: StorePaths, scope: str | None) -> str:
     return f"scope: all ({_plural(count)})"
 
 
+def scope_line(scope: str) -> str:
+    """`scope_label` for a result's `scope` (a slug, or `all`), over the user's store."""
+    return scope_label(StorePaths.default(), None if scope == "all" else scope)
+
+
 def scoped(project: str | None, all_: bool, cwd: Path) -> tuple[str | None, str]:
     """`scope_for` and its `scope_label`, over the user's store."""
     paths = StorePaths.default()

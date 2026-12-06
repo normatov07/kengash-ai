@@ -44,6 +44,7 @@ from kengash_ai.ops import (
     conductors,
     controls,
     jobs,
+    leases,
     lifecycle,
     prompts,
     queue,
@@ -132,6 +133,8 @@ def take(
     review, a shell step or a solo escalation round starts its worker instead."""
     paths = StorePaths.default()
     me = conductors.conductor()
+    if ticket_id is None:  # a conductor's loop lease sets what a bare take looks through (R24)
+        project = leases.loop_scope(paths, project, me)
     if (missing := skills.grant_missing(me.agent)) is not None:
         # a grant in the ticket's own repo (project or local settings) counts too (ruling R21)
         try:
@@ -142,15 +145,21 @@ def take(
             repo = None
         if repo is None or skills.grant_missing(me.agent, project=repo) is not None:
             raise NeedsSetup(missing)  # before anything is claimed
+    bare = ticket_id is None
     if ticket_id is None:
         ticket_id = _first(paths, project)
     slug, _ = records.locate_ticket(paths, ticket_id, project)
     claimed = _claim(paths, slug, ticket_id, me, take_over=take_over, claim=claim)
     worktree = str(paths.worktree(slug, ticket_id))
     if isinstance(claimed, str):
-        return Taken(ticket_id, slug, claimed, worktree, "", None, "", "wait")
-    text = brief(paths, slug, ticket_id, key=claimed.key, again=claimed.again)
-    return Taken(ticket_id, slug, claimed.step, worktree, claimed.key, claimed.model, text, "work")
+        taken = Taken(ticket_id, slug, claimed, worktree, "", None, "", "wait")
+    else:
+        text = brief(paths, slug, ticket_id, key=claimed.key, again=claimed.again)
+        taken = Taken(
+            ticket_id, slug, claimed.step, worktree, claimed.key, claimed.model, text, "work"
+        )
+    taken.scope = (project or "all") if bare else slug
+    return taken
 
 
 def _first(paths: StorePaths, project: str | None) -> str:

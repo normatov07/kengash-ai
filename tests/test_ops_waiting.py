@@ -122,8 +122,12 @@ def test_ping_records_the_conductor(
 
 
 def test_wait_reports_plan_reviews_and_reviewed_plans_awaiting_approval(
-    registered_repo: Path, store_paths: StorePaths
+    registered_repo: Path, store_paths: StorePaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # a terminal, which holds no loop lease: each scope it names has its own cursor (a
+    # detected conductor waits on its lease's scope, ruling R24)
+    shell = Conductor(ME.pid, "unknown", ME.command, False)
+    monkeypatch.setattr(conductors, "conductor", lambda: shell)
     plan_id = plans.new_plan(
         "Rotate keys.",
         title="Keys",

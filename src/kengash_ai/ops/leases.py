@@ -170,6 +170,15 @@ def refresh(paths: StorePaths, me: Conductor) -> None:
         runtime.save_lease(paths, own.model_copy(update=update))
 
 
+def loop_scope(paths: StorePaths, project: str | None, me: Conductor) -> str | None:
+    """What a detected conductor's `wait`, `next` and bare `take` cover (ruling R24): its own
+    lease's scope, whatever folder it runs in and whatever it names, so a session that `cd`s
+    into a ticket's worktree never narrows its loop; only `loop claim` and `loop release`
+    change a lease. Any other caller gets `project`."""
+    own = _own(paths, me) if me.detected else None
+    return project if own is None else own.project
+
+
 def own_lease(paths: StorePaths, me: Conductor) -> LoopLease | None:
     """`me`'s lease, if it holds one."""
     return _own(paths, me)

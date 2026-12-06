@@ -1,6 +1,7 @@
 """The current folder picks the scope of next, wait, status, ps, watch, stats and loop (SP23)."""
 
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -10,11 +11,21 @@ from typer.testing import CliRunner, Result
 
 from kengash_ai.cli import app
 from kengash_ai.model import UserError
-from kengash_ai.ops import workspace
+from kengash_ai.ops import conductors, workspace
+from kengash_ai.ops.conductors import Conductor, process_name
 from kengash_ai.ops.projects import init_project
-from kengash_ai.store import StorePaths
+from kengash_ai.store import StorePaths, runtime
+from kengash_ai.store.registry import load_registry
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _terminal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The caller is a terminal, not an agent CLI that holds a loop lease (the suite may run
+    under one): the folder alone picks the scope. A test that needs a conductor sets one."""
+    plain = Conductor(os.getppid(), "unknown", "", False)
+    monkeypatch.setattr(conductors, "conductor", lambda: plain)
 
 
 def run_in(monkeypatch: pytest.MonkeyPatch, folder: Path, args: list[str]) -> Result:
@@ -165,3 +176,35 @@ def test_a_deleted_current_folder_scopes_to_every_project(
     assert result.exit_code == 0
     assert result.stdout.splitlines()[0] == "scope: all (1 project)"
     assert workspace.scope_for(None, False, gone) is None
+
+
+def test_wait_in_a_worktree_keeps_a_global_lease(
+    monkeypatch: pytest.MonkeyPatch,
+    places: dict[str, Path],
+    tmp_path: Path,
+    run_git: Callable[..., str],
+    store_paths: StorePaths,
+) -> None:
+    other = tmp_path / "code" / "Other"
+    other.mkdir(parents=True)
+    run_git(other, "init", "-q", "-b", "main")
+    run_git(other, "commit", "-q", "--allow-empty", "-m", "init")
+    init_project(other)
+    both = sorted(load_registry(store_paths).projects)
+    me = Conductor(os.getpid(), "claude", process_name(os.getpid()) or "", True)
+    monkeypatch.setattr(conductors, "conductor", lambda: me)
+    claimed = run_in(monkeypatch, places["not_git"], ["loop", "claim"])
+    assert claimed.exit_code == 0, claimed.output
+    # a session working a ticket `cd`s into its worktree; its loop goes on over both projects
+    for args in (["wait", "--timeout", "0"], ["next"]):
+        found = run_in(monkeypatch, places["worktree"], args)
+        assert found.stdout.splitlines()[0] == "scope: all (2 projects)", args
+        lease = runtime.load_lease(store_paths, me.pid)
+        assert lease is not None and (lease.project, sorted(lease.projects)) == (None, both)
+    data = json.loads(
+        run_in(monkeypatch, places["worktree"], ["wait", "--timeout", "0", "--json"]).stdout
+    )
+    assert data["scope"] == "all"
+    # display-only commands keep the folder's scope (spec §6.8)
+    shown = run_in(monkeypatch, places["worktree"], ["status"])
+    assert shown.stdout.splitlines()[0] == "scope: payments-api"

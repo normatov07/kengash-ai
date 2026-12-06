@@ -123,6 +123,7 @@ As today, plus the thread: workers read open entries in their prompt and write f
 
 - A loop lease covers one project. Claiming a scope takes each free project in it and prints the ones it skipped with their holder; a refresh takes projects that became free or were registered later. `--take-over` works per project. A global loop and a project loop can run side by side.
 - Leases written before SP23 with no project are read as covering every project until they go stale *(call)*.
+- A conductor's lease is never narrowed by `wait`: once a detected conductor holds a lease, its `wait`, `next` and bare `take` cover the lease's projects wherever they run, a ticket's worktree included, and only `loop claim` and `loop release` change it (ruling R24). Display-only commands keep the folder's scope (§6.8).
 
 ### 6.10 Many projects in one session
 
