@@ -411,10 +411,12 @@ SESSION_VERBS = (
     "doctor",
     "context",
     "logs",  # `kengash logs <id> -f` watches a worker when no terminal tab opens
+    "ticket list",  # read-only: the loop's end report lists parked tickets
+    "ticket show",  # read-only: a stalled ticket's findings
 )
 SESSION_ALLOW = (*(f"Bash(kengash {verb}:*)" for verb in SESSION_VERBS), "Bash(kengash --version)")
 TAKE_ALLOW = "Bash(kengash take:*)"
-BROAD_ALLOW = "Bash(kengash:*)"  # an earlier SP23 build's rule; `install_grant` replaces it
+BROAD_ALLOW = "Bash(kengash:*)"  # a user's own rule: every kengash verb unasked; never removed
 GRANT_MISSING = (
     "Claude Code cannot edit kengash worktrees without asking; run: kengash skills install --global"
 )
@@ -438,9 +440,9 @@ def install_grant(settings_path: Path, worktrees: Path) -> str:
     """Let Claude Code work kengash tickets unasked (SP23 spec §6.3): add the folder to
     `permissions.additionalDirectories`, and the session's commands (`SESSION_ALLOW`) and
     the worktrees' `edit_rule` to `permissions.allow`, after the user's own rules, which keep
-    their order. The run that adds the session rules removes `Bash(kengash:*)`, exactly that
-    string (an earlier SP23 build wrote it), and says so; one the user adds back later stays.
-    A note, or "" when all was there. An unreadable file is left alone."""
+    their order and are never removed; a user's `Bash(kengash:*)` is named in the note, since
+    it still lets every kengash verb run unasked. A note, or "" when all was there. An
+    unreadable file is left alone."""
     unread = f"{settings_path} could not be read, so the worktrees folder is not granted"
     try:
         text = settings_path.read_text(encoding="utf-8") if settings_path.exists() else "{}"
@@ -456,10 +458,6 @@ def install_grant(settings_path: Path, worktrees: Path) -> str:
     }
     if not all(isinstance(permissions.get(key, []), list) for key in wanted):
         return unread
-    allow = permissions.setdefault("allow", [])
-    removed = BROAD_ALLOW in allow and any(rule not in allow for rule in SESSION_ALLOW)
-    if removed:  # the migration run: the session rules replace the broad one
-        allow[:] = [rule for rule in allow if rule != BROAD_ALLOW]
     added = False
     for key, values in wanted.items():
         entries = permissions.setdefault(key, [])
@@ -467,7 +465,7 @@ def install_grant(settings_path: Path, worktrees: Path) -> str:
             if value not in entries:
                 entries.append(value)
                 added = True
-    if not (added or removed):
+    if not added:
         return ""
     settings_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write(settings_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
@@ -475,8 +473,11 @@ def install_grant(settings_path: Path, worktrees: Path) -> str:
         f"worktrees: granted {worktrees}, edits inside it and the session's kengash commands "
         f"(take, done, wait and the rest) in {settings_path}; other kengash commands still ask"
     )
-    if removed:
-        note += f"; removed {BROAD_ALLOW}, which an earlier build added; your other rules stay"
+    if BROAD_ALLOW in permissions["allow"]:
+        note += (
+            f"; {BROAD_ALLOW} in {settings_path} still lets every kengash command run unasked "
+            "(settings set, approve, merge too): remove it to have those ask"
+        )
     return note
 
 

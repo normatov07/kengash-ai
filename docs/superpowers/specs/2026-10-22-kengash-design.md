@@ -522,7 +522,7 @@ super-harness/
 ```
 
 - `uv tool install super-harness && harness skills install --agent claude,codex,antigravity [--global]`, with no Node needed.
-- Claude Code's plugin marketplace (`/plugin install kengash@kengash-ai`), for auto-update. `kengash skills install` writes the plugin into `.claude/skills/kengash/` for Claude Code, runs `agy plugin install` for Antigravity and copies `kengash-<name>` skills for Codex (SP10 spec §3.2). With `--global` it also grants Claude Code the worktrees folder: the folder, the session's own commands (`Bash(kengash take:*)`, `done`, `wait` and the rest of SP23 spec §6.3's list) and `Edit(//<abs worktrees>/**)`, so edits are pre-approved inside `~/.kengash/worktrees` only and every other kengash verb asks the user; it removes an earlier SP23 build's `Bash(kengash:*)` rule and no other.
+- Claude Code's plugin marketplace (`/plugin install kengash@kengash-ai`), for auto-update. `kengash skills install` writes the plugin into `.claude/skills/kengash/` for Claude Code, runs `agy plugin install` for Antigravity and copies `kengash-<name>` skills for Codex (SP10 spec §3.2). With `--global` it also grants Claude Code the worktrees folder: the folder, the session's own commands (`Bash(kengash take:*)`, `done`, `wait` and the rest of SP23 spec §6.3's list) and `Edit(//<abs worktrees>/**)`, so edits are pre-approved inside `~/.kengash/worktrees` only and every other kengash verb asks the user; it removes no rule of the user's, and names a `Bash(kengash:*)` it finds, since that rule still lets every verb run unasked.
 
 ## 9. UI
 

@@ -18,7 +18,7 @@ from typing import Any
 from pydantic import ValidationError
 
 import kengash_ai
-from kengash_ai import journal
+from kengash_ai import journal, settings
 from kengash_ai.adapters import stream
 from kengash_ai.adapters.base import positional
 from kengash_ai.adapters.env import worker_env
@@ -204,9 +204,12 @@ def conductor_argv(
     worktrees: Path | None = None,
     reply_dir: Path | None = None,
     store: Path | None = None,
+    grant_only: bool = False,
 ) -> list[str]:
     """One headless conductor turn (SP4 spec §5): a new session, or `session` resumed;
-    claude loads the installed plugin with `--plugin-dir`, since `-p` skips project plugins."""
+    claude loads the installed plugin with `--plugin-dir`, since `-p` skips project plugins.
+    With `grant_only` (a solo or lead loop) claude gets no kengash rule of its own: only the
+    user's grant in the sandbox's settings.local.json, so a pass proves that grant suffices."""
     text = positional(turn)
     if agent == "claude":
         argv = ["claude", "-p", text, "--output-format", "json"]
@@ -214,7 +217,7 @@ def conductor_argv(
         argv += ["--model", model] if model else []
         argv += ["--plugin-dir", str(plugin_dir)] if plugin_dir else []
         argv += ["--setting-sources", "project,local", "--strict-mcp-config"]
-        tools = list(CLAUDE_TOOLS)
+        tools = [tool for tool in CLAUDE_TOOLS if not (grant_only and tool.startswith("Bash("))]
         deny: list[str] = []
         if worktrees is not None:  # a solo or lead session edits the sandbox's worktrees
             # under the user's own grant (`grant_sandbox`), and writes its reply.json outside
@@ -363,6 +366,8 @@ def _turns(
     folder = repo / skills.AGENT_DIRS["claude"] / skills.PLUGIN
     plugin = folder if folder.is_dir() else None  # none in a baseline run
     before = _changes(repo)  # installed skills are the runner's, not the conductor's
+    # a solo or lead loop is the session path the user's grant is for: test it on that alone
+    grant_only = scenario.skill == "loop" and settings.load(paths, slug).mode in ("solo", "lead")
     try:
         for number, turn in enumerate(scenario.turns, 1):
             argv = conductor_argv(
@@ -374,6 +379,7 @@ def _turns(
                 worktrees=paths.worktrees,
                 reply_dir=work / "reply",
                 store=paths.home,
+                grant_only=grant_only,
             )
             log = work / f"turn-{number}.out"
             result = run_process(argv, cwd=repo, env=env, timeout_s=scenario.timeout_s, log=log)

@@ -390,3 +390,40 @@ def test_the_solo_eval_proves_the_session_did_the_step() -> None:
     assert {"type": "step.end", "by": "session"} in solo.expect.journal
     lead = evals.load(root / "lead.yaml")
     assert "covers the `kengash run` fallback" in " ".join(lead.notes.split())
+
+
+# --- SP23 follow-up: a solo or lead loop eval proves the user's grant is enough ---
+
+
+def test_a_grant_only_conductor_gets_no_kengash_rule_of_its_own(tmp_path: Path) -> None:
+    argv = evals.conductor_argv(
+        "claude",
+        "/kengash:loop",
+        model=None,
+        session=None,
+        worktrees=tmp_path / "worktrees",
+        reply_dir=tmp_path / "reply",
+        grant_only=True,
+    )
+    allowed = argv[argv.index("--allowedTools") + 1 :]
+    assert allowed == ["Read", "Grep", "Glob", f"Edit(/{tmp_path / 'reply'}/**)"]
+
+
+@pytest.mark.parametrize(
+    ("skill", "mode", "broad"),
+    [
+        ("loop", "solo", False),
+        ("loop", "lead", False),
+        ("loop", "team", True),
+        ("plan", "solo", True),
+    ],
+)
+def test_only_solo_and_lead_loop_scenarios_run_on_the_grant_alone(
+    work: Path, source: Path, fake_clis: FakeClis, skill: str, mode: str, broad: bool
+) -> None:
+    write(source, "loop/SKILL.md", "---\nname: loop\ndescription: Use when.\n---\nLoop.\n")
+    fake_clis.queue("claude", stdout=claude_reply())
+    case = scenario(skill=skill, settings=f"mode: {mode}\n", expect={"reply": ["Planned"]})
+    run(work, source, case)
+    (call,) = fake_clis.calls("claude")
+    assert ("Bash(kengash:*)" in call["argv"]) is broad
